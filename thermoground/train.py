@@ -71,7 +71,8 @@ def grouped_batches(recs, batch_size, rng):
 def evaluate(model, processor, val, modality, out, step, epoch):
     model.eval()
     start = time.time()
-    rows = predict(model, processor, val, modality, 16)
+    with torch.autocast("cuda", dtype=torch.bfloat16), disable_input_dtype_casting(model):
+        rows = predict(model, processor, val, modality, 16)
     model.train()
     with open(os.path.join(out, f"val-step{step}.jsonl"), "w") as f:
         for r in rows:
