@@ -23,3 +23,42 @@ config: Qwen3.5-4B zero-shot, RGB only, 64 random FLIR val samples
 result: the same answers scored as absolute pixels: Acc@0.5 0.0; scored as 0..1000 relative: Acc@0.5 59.4, Acc@0.7 40.6, parse 100%. 35/64 answers had a coordinate above the 640 px image width.
 decision: all boxes in prompts, answers and training targets are 0..1000 relative to image width and height (the native format of Qwen3.5 and Qwen3-VL), not absolute pixels of the resized image. The processor's resize to multiples of 32 then does not enter the box mapping; the round-trip test covers original pixels to 0..1000 and back.
 notes: zero-shot answers come as a fenced list with a "label" that repeats the expression, which makes decoding slow (about 60 tokens per answer).
+
+## 2026-09-29 16:50  related work and numbers to beat
+config: literature check of the benchmark paper v2 (Tables 4, 7, 8, 9 and supplementary), Thermo-VL (2605.21882), and papers citing 2512.24561
+result: Thermo-VL reports no RGBT-Ground numbers (VQA on its own bench, Molmo-7B); no other paper reports on the benchmark. Best published test Acc@0.5 per cell (T4 = trained, 224 px; T9 = MLLM zero-shot, original resolution):
+
+| | test | testA | testB | testC |
+|---|---|---|---|---|
+| RefFLIR | 76.76 GLM-4.6V (T9) | 93.64 GLM-4.6V (T9) | 71.84 Qwen3-VL-Plus (T9) | 58.68 GLM-4.6V (T9) |
+| RefM3FD | 75.03 GLM-4.6V (T9) | 94.64 OneRef-B RGB (T4) | 80.75 RGBT-VGNet (T4) | 57.36 GLM-4.6V (T9) |
+| RefMFAD | 67.58 RGBT-VGNet (T4) | 91.52 HiVG-L RGB (T4) | 64.80 RGBT-VGNet (T4) | 51.73 GLM-4.6V (T9) |
+
+Val Acc@0.5 best: RGBT-VGNet 75.33 / 73.21 / 68.31. Test Acc@0.7 best: RGBT-VGNet 53.85 / 62.18 / 55.16.
+decision: for the SOTA claim, compare against this per-cell table, not only against RGBT-VGNet and GLM-4.6V. On testB, RefFLIR's reference is Qwen3-VL-Plus 71.84; on testC it is GLM-4.6V on all three.
+notes: the paper's MLLM prompt and box parsing are not described anywhere (paper, supplementary, repo, issues). Illumination codes in the supplementary are 0-3; the released files use 1-4 with the same order. Small object = box area under 1% of the image. RGBT-VGNet trains one model per sub-dataset at 224 px; the authors confirm all reported numbers use 224x224.
+
+## 2026-09-29 18:05  fine-tuning recipe research (for S1-S3 pilots)
+config: literature and tool defaults for LoRA SFT of Qwen-VL on grounding, overfitting, vision-tower unfreezing, augmentation, RL after SFT, small objects, RGB-T fusion in MLLMs
+result: our defaults (LoRA r16/a32 on all LLM linears incl. GDN, lr 1e-4, batch 16) sit in the middle of published recipes (Qwen3-VL finetune, LLaMA-Factory, ms-swift Qwen3.5: lr 1e-4, 1-3 epochs, 0..1000 boxes). On domain-shifted grounding one SFT epoch gives large gains (RSGround-R1 2601.21634: +23-25 pts); most of the gain comes in epoch 1. No public per-epoch REC curve at our data size. The benchmark code itself turns off horizontal flip (left/right in expressions). GRPO with continuous IoU reward after SFT: +0.2 to +2 in-domain (Perception-R1 2504.07954, VLM-R1 2504.07615), more on Acc@0.7 and harder cases; thinking mode costs ~14 pts on REC. DualVision 2604.18829: per-token adaptive addition of a second modality lost to two-image token concatenation (85.6 vs 87.2), so S2 is a strong bar for S3.
+decision: S1 runs follow the fine-tune protocol (smoke, ~500-step pilot, full val every ~0.5 epoch, best-by-val kept). Gate and checkpoint comparisons use a paired McNemar test on the same val samples: the 95% interval at ~75% accuracy is about +-1.9 overall, +-2.4 MFAD, +-3.4 FLIR, +-6.5 M3FD (168 samples). No flip or hue/saturation augmentation.
+notes: candidates after the S1 baseline, one at a time and logged: merger trained at 1e-5; LoRA lr 2e-4; TIR vision-tower LoRA r48 at 1e-5-2e-5 (planned in S3 anyway); pixel cap 1.3M so MFAD (1.23M px) stays native, and FLIR upscaling (both change the 1M-pixel rule, so they need an explicit decision); GRPO with IoU reward after the final SFT (outside the stage plan). Log mean signed box-centre error vs y on val (Qwen3-VL issue 721 reports boxes drifting up after SFT). For seeds: set_seed before model load and get_peft_model; TRITON_CACHE_AUTOTUNING=1 with a fixed cache dir.
+
+## 2026-09-29 18:40  s0 zero-shot sweep on val
+config: scripts/zeroshot.sh (eval.py, greedy, batch 16, 1M-pixel cap, unparsed answers retried with 1024 tokens)
+result: val Acc@0.5 (2,032 instances). Weak = weak + very weak light (908), normal = normal + strong (1,124). Peak memory for the Qwen3.5 rows was measured afterwards on four MFAD batches of 16 (the heaviest inputs), for the Qwen3-VL rows on the full run.
+
+| model | input | all | FLIR | M3FD | MFAD | weak | normal | all Acc@0.7 | parse % | samples/s | vis tokens | peak GB |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Qwen3.5-2B | RGB | 67.22 | 61.84 | 71.43 | 69.27 | 64.54 | 69.40 | 55.36 | 99.9 | 3.76 | 758 | 7.0 |
+| Qwen3.5-2B | RGB+TIR | 68.11 | 63.82 | 71.43 | 69.75 | 65.31 | 70.37 | 56.79 | 100.0 | 2.98 | 1516 | 9.9 |
+| Qwen3.5-4B | RGB | 67.81 | 67.11 | 73.81 | 67.36 | 63.00 | 71.71 | 56.05 | 99.9 | 2.63 | 758 | 12.5 |
+| Qwen3.5-4B | RGB+TIR | 67.13 | 64.97 | 75.60 | 67.04 | 63.22 | 70.28 | 55.41 | 100.0 | 1.43 | 1516 | 15.7 |
+| Qwen3.5-9B | RGB | 69.54 | 69.24 | 77.38 | 68.63 | 65.64 | 72.69 | 57.68 | 99.6 | 2.27 | 758 | 21.9 |
+| Qwen3.5-9B | RGB+TIR | 69.54 | 68.75 | 75.00 | 69.19 | 66.41 | 72.06 | 57.82 | 99.2 | 1.50 | 1516 | 25.3 |
+| Qwen3-VL-4B | RGB | 69.14 | 67.76 | 75.60 | 68.95 | 65.64 | 71.98 | 58.27 | 100.0 | 2.77 | 758 | 17.4 |
+| Qwen3-VL-4B | RGB+TIR | 68.80 | 67.93 | 73.81 | 68.55 | 64.76 | 72.06 | 57.04 | 99.2 | 1.60 | 1516 | 21.7 |
+
+Paired exact McNemar tests on the same 2,032 instances: Qwen3-VL-4B vs Qwen3.5-4B +1.33 (RGB, p=0.046), +1.67 (RGB+TIR, p=0.022); Qwen3.5-2B RGB+TIR vs 4B RGB +0.30 (p=0.75); 4B RGB+TIR vs RGB -0.69 (p=0.21); 9B vs 4B RGB +1.72 (p=0.012).
+decision: base model Qwen3.5-4B. The rule needs another model of at most 5B to beat it by 2+ points overall; Qwen3-VL-4B is ahead by 1.3-1.7 (significant but under the margin), the 2B by 0.3. Qwen3-VL-8B was dropped from the sweep (user's call): it cannot be the base model and the 9B row already shows the zero-shot gain from size. S0 gate: tests pass, table here, base chosen; next S1.
+notes: zero-shot, the second (thermal) image does not help any model (weak-light accuracy moves by under 1 point). Every model is weaker on weak light than on normal light by 5-9 points. Qwen3.5 zero-shot answers repeat the expression as a label, which makes decode about 3x longer than a bare box.
