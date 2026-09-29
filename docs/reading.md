@@ -10,3 +10,9 @@ Batched greedy generation with left padding (decoder-only models continue from t
 - Benchmark metric code: https://github.com/crazyxiaoxi/RGBT-GroundBench/blob/main/utils/eval_utils.py
 - Qwen image resizing (smart_resize): https://github.com/huggingface/transformers/blob/main/src/transformers/models/qwen2_vl/image_processing_qwen2_vl.py
 - Qwen3-VL grounding and relative coordinates: https://github.com/QwenLM/Qwen3-VL
+
+## LoRA training (thermoground/train.py)
+LoRA freezes the base weights W and learns a low-rank update W + (alpha/r) * B A on selected linear layers, with B initialised to zero so training starts from the base model. Here it covers every linear layer of the LLM blocks, including the Gated DeltaNet projections; the vision tower and merger stay frozen. The loss is next-token cross-entropy on the answer tokens only; the prompt, image tokens and padding are masked with -100.
+- LoRA paper: https://arxiv.org/abs/2106.09685
+- PEFT LoRA layers and dtype handling: https://github.com/huggingface/peft/blob/main/src/peft/tuners/lora/layer.py
+- "LoRA Without Regret" (lr, rank, which layers): https://thinkingmachines.ai/blog/lora/
