@@ -1,0 +1,6 @@
+data/
+runs/*/
+*.pt
+*.safetensors
+.venv/
+__pycache__/
