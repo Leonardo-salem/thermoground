@@ -102,6 +102,7 @@ def main():
     p.add_argument("--lora-alpha", type=int, default=32)
     p.add_argument("--lora-dropout", type=float, default=0.05)
     p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--no-grad-ckpt", action="store_true", help="faster when memory allows (batch 2 fits on 48 GB)")
     p.add_argument("--eval-every", type=int, default=200, help="also the checkpoint interval; eval spacing doubles after epoch 1")
     p.add_argument("--max-steps", type=int, default=0, help="stop early; the lr schedule still spans all epochs")
     p.add_argument("--limit", type=int, default=0, help="random train subset, for smoke tests")
@@ -113,7 +114,8 @@ def main():
 
     set_seed(args.seed)
     model = AutoModelForImageTextToText.from_pretrained(args.model, dtype=torch.bfloat16, device_map="cuda")
-    model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+    if not args.no_grad_ckpt:
+        model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
     model.enable_input_require_grads()
     set_seed(args.seed)  # LoRA init draws from the RNG
     model = get_peft_model(
