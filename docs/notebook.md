@@ -43,3 +43,22 @@ config: literature and tool defaults for LoRA SFT of Qwen-VL on grounding, overf
 result: our defaults (LoRA r16/a32 on all LLM linears incl. GDN, lr 1e-4, batch 16) sit in the middle of published recipes (Qwen3-VL finetune, LLaMA-Factory, ms-swift Qwen3.5: lr 1e-4, 1-3 epochs, 0..1000 boxes). On domain-shifted grounding one SFT epoch gives large gains (RSGround-R1 2601.21634: +23-25 pts); most of the gain comes in epoch 1. No public per-epoch REC curve at our data size. The benchmark code itself turns off horizontal flip (left/right in expressions). GRPO with continuous IoU reward after SFT: +0.2 to +2 in-domain (Perception-R1 2504.07954, VLM-R1 2504.07615), more on Acc@0.7 and harder cases; thinking mode costs ~14 pts on REC. DualVision 2604.18829: per-token adaptive addition of a second modality lost to two-image token concatenation (85.6 vs 87.2), so S2 is a strong bar for S3.
 decision: S1 runs follow the fine-tune protocol (smoke, ~500-step pilot, full val every ~0.5 epoch, best-by-val kept). Gate and checkpoint comparisons use a paired McNemar test on the same val samples: the 95% interval at ~75% accuracy is about +-1.9 overall, +-2.4 MFAD, +-3.4 FLIR, +-6.5 M3FD (168 samples). No flip or hue/saturation augmentation.
 notes: candidates after the S1 baseline, one at a time and logged: merger trained at 1e-5; LoRA lr 2e-4; TIR vision-tower LoRA r48 at 1e-5-2e-5 (planned in S3 anyway); pixel cap 1.3M so MFAD (1.23M px) stays native, and FLIR upscaling (both change the 1M-pixel rule, so they need an explicit decision); GRPO with IoU reward after the final SFT (outside the stage plan). Log mean signed box-centre error vs y on val (Qwen3-VL issue 721 reports boxes drifting up after SFT). For seeds: set_seed before model load and get_peft_model; TRITON_CACHE_AUTOTUNING=1 with a fixed cache dir.
+
+## 2026-09-29 18:40  s0 zero-shot sweep on val
+config: scripts/zeroshot.sh (eval.py, greedy, batch 16, 1M-pixel cap, unparsed answers retried with 1024 tokens)
+result: val Acc@0.5 (2,032 instances). Weak = weak + very weak light (908), normal = normal + strong (1,124). Peak memory for the Qwen3.5 rows was measured afterwards on four MFAD batches of 16 (the heaviest inputs), for the Qwen3-VL rows on the full run.
+
+| model | input | all | FLIR | M3FD | MFAD | weak | normal | all Acc@0.7 | parse % | samples/s | vis tokens | peak GB |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Qwen3.5-2B | RGB | 67.22 | 61.84 | 71.43 | 69.27 | 64.54 | 69.40 | 55.36 | 99.9 | 3.76 | 758 | 7.0 |
+| Qwen3.5-2B | RGB+TIR | 68.11 | 63.82 | 71.43 | 69.75 | 65.31 | 70.37 | 56.79 | 100.0 | 2.98 | 1516 | 9.9 |
+| Qwen3.5-4B | RGB | 67.81 | 67.11 | 73.81 | 67.36 | 63.00 | 71.71 | 56.05 | 99.9 | 2.63 | 758 | 12.5 |
+| Qwen3.5-4B | RGB+TIR | 67.13 | 64.97 | 75.60 | 67.04 | 63.22 | 70.28 | 55.41 | 100.0 | 1.43 | 1516 | 15.7 |
+| Qwen3.5-9B | RGB | 69.54 | 69.24 | 77.38 | 68.63 | 65.64 | 72.69 | 57.68 | 99.6 | 2.27 | 758 | 21.9 |
+| Qwen3.5-9B | RGB+TIR | 69.54 | 68.75 | 75.00 | 69.19 | 66.41 | 72.06 | 57.82 | 99.2 | 1.50 | 1516 | 25.3 |
+| Qwen3-VL-4B | RGB | 69.14 | 67.76 | 75.60 | 68.95 | 65.64 | 71.98 | 58.27 | 100.0 | 2.77 | 758 | 17.4 |
+| Qwen3-VL-4B | RGB+TIR | 68.80 | 67.93 | 73.81 | 68.55 | 64.76 | 72.06 | 57.04 | 99.2 | 1.60 | 1516 | 21.7 |
+
+Paired exact McNemar tests on the same 2,032 instances: Qwen3-VL-4B vs Qwen3.5-4B +1.33 (RGB, p=0.046), +1.67 (RGB+TIR, p=0.022); Qwen3.5-2B RGB+TIR vs 4B RGB +0.30 (p=0.75); 4B RGB+TIR vs RGB -0.69 (p=0.21); 9B vs 4B RGB +1.72 (p=0.012).
+decision: base model Qwen3.5-4B. The rule needs another model of at most 5B to beat it by 2+ points overall; Qwen3-VL-4B is ahead by 1.3-1.7 (significant but under the margin), the 2B by 0.3. Qwen3-VL-8B was dropped from the sweep (user's call): it cannot be the base model and the 9B row already shows the zero-shot gain from size. S0 gate: tests pass, table here, base chosen; next S1.
+notes: zero-shot, the second (thermal) image does not help any model (weak-light accuracy moves by under 1 point). Every model is weaker on weak light than on normal light by 5-9 points. Qwen3.5 zero-shot answers repeat the expression as a label, which makes decode about 3x longer than a bare box.
