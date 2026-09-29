@@ -68,3 +68,16 @@ config: thermoground/train.py, scripts/smoke.sh (64 train samples, 30 steps, eva
 result: smoke rgb: loss 0.65 -> 0.37 -> 0.19 at steps 10/20/30, parse 100%, Acc@0.5 65.6 on the 64 val samples. Smoke tir: loss 0.29 at step 30, parse 100%, Acc@0.5 57.8. Speed on the smoke mix 9.6 -> 6.7 s/step, peak memory 21.5 -> 11.2 GB after the three changes below.
 decision: (1) micro-batches come from one sub-dataset each, shuffled across sub-datasets, so FLIR rows (~400 tokens) are not padded to MFAD length (~1,050); (2) left padding, so every answer sits at the end of its row and logits are computed only for the answer window (logits_to_keep); loss equals the full-logits loss on a test batch (1.17227 both); (3) bf16 autocast with PEFT input casting disabled: LoRA weights stay fp32 for AdamW, compute in bf16; 14% faster per MFAD micro-batch, losses within bf16 rounding. Profiling before (3) showed ~30% of CUDA time in fp32 elementwise casts, scales and adds of the adapters. Gradient checkpointing stays on: without it an MFAD micro-batch of 4 runs out of 48 GB.
 notes: per the fine-tune protocol, adapters are saved every 200 steps and all kept (130 MB each, fp32); full val eval every 200 steps in epoch 1 and every 400 in epoch 2, instead of CLAUDE.md's every-500/keep-2/epoch-end, so the best checkpoint can be picked on val. No resume support yet.
+
+## 2026-09-29 20:30  s1 rgb pilot (steps 0-400)
+config: runs/s1_rgb_pilot.sh (full-run config, lr schedule over 2 epochs = 3,324 steps, stopped at 400; val every 200)
+result: loss 0.46 (step 50) -> 0.41 (200) -> 0.44 (400); grad norm 0.4-0.8; lr warmup to 1e-4 by step 100; 5.9-6.6 s/step; peak 11.5 GB (16.7 GB with the in-training eval). Val Acc@0.5 (vs zero-shot 67.81):
+
+| step | all | FLIR | M3FD | MFAD | weak | normal | small (<1% area) | all Acc@0.7 | parse |
+|---|---|---|---|---|---|---|---|---|---|
+| 200 | 72.29 | 71.55 | 79.17 | 71.74 | 67.84 | 75.89 | 61.12 | 60.58 | 100 |
+| 400 | 73.72 | 73.19 | 76.19 | 73.65 | 70.04 | 76.69 | 63.24 | 62.50 | 100 |
+
+Step 400 vs zero-shot: paired McNemar p = 2e-12 overall; every cell up, all significant except M3FD (p = 0.39, 168 samples). IoU median 0.82; 328/2,032 answers have IoU 0 (wrong object). Mean signed box-centre error under 0.6% of the image in every vertical third, so no drift.
+decision: the pilot is healthy (masking, coordinates, parse, curves, drawn boxes all checked); run the full 2 epochs. Two speed changes before it: val eval merges the adapter into the bf16 weights (standalone) or runs under bf16 autocast (in training), 11.1 -> 7.8 min per full val, same accuracy (72.44 merged vs 72.29 in training at step 200); and batch 2 x accum 8 without gradient checkpointing, 0.435 -> 0.327 s per MFAD sample, peak 25.7 GB, same smoke curve.
+notes: drawn failures are mostly wrong-instance picks among similar objects (a white car next to the described one; "the cyclist appears small" answered with a small distant pedestrian). Already above the paper's best val numbers on M3FD (76.2 vs 73.2) and MFAD (73.7 vs 68.3), below on FLIR (73.2 vs 75.3).
