@@ -1,0 +1,195 @@
+import argparse
+import json
+import math
+import os
+import random
+import time
+from functools import partial
+
+os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
+
+import torch
+from peft import LoraConfig, get_peft_model
+from peft.helpers import disable_input_dtype_casting
+from torch.utils.data import DataLoader
+from transformers import AutoModelForImageTextToText, get_cosine_schedule_with_warmup, set_seed
+
+from thermoground import data, prompts
+from thermoground.eval import load_images, load_processor, metrics, predict
+
+# Every linear projection in the LLM blocks: Gated DeltaNet, full attention and MLP. Vision tower untouched.
+LLM_LINEARS = (
+    r".*language_model\.layers\.\d+\.("
+    r"linear_attn\.(in_proj_qkv|in_proj_z|in_proj_a|in_proj_b|out_proj)"
+    r"|self_attn\.(q_proj|k_proj|v_proj|o_proj)"
+    r"|mlp\.(gate_proj|up_proj|down_proj))"
+)
+
+
+def collate(batch, processor, modality):
+    texts, images, answers = [], [], []
+    for r in batch:
+        ims = load_images(r, modality)
+        w, h = ims[0].size
+        answer = json.dumps({"bbox_2d": prompts.to_model(r["box"], w, h)}) + "<|im_end|>"
+        prompt = processor.apply_chat_template(
+            prompts.messages(r["expr"], len(ims)), tokenize=False, add_generation_prompt=True, enable_thinking=False
+        )
+        texts.append(prompt + answer)
+        images += ims
+        answers.append(answer)
+    inputs = processor(text=texts, images=images, padding=True, return_tensors="pt")
+    # Left padding puts every answer at the end of its row, so logits are only needed for the last
+    # few positions (see answer_loss); loss only on the answer tokens.
+    labels = torch.full_like(inputs["input_ids"], -100)
+    for i, answer in enumerate(answers):
+        ids = processor.tokenizer(answer, add_special_tokens=False)["input_ids"]
+        assert inputs["input_ids"][i, -len(ids) :].tolist() == ids, "answer tokens differ inside the prompt"
+        labels[i, -len(ids) :] = torch.tensor(ids)
+    inputs["labels"] = labels
+    return inputs
+
+
+def answer_loss(model, batch):
+    labels = batch.pop("labels")
+    k = int((labels != -100).sum(1).max())
+    logits = model(**batch, logits_to_keep=k + 1).logits[:, :-1].float()
+    return torch.nn.functional.cross_entropy(logits.flatten(0, 1), labels[:, -k:].flatten(), ignore_index=-100)
+
+
+def grouped_batches(recs, batch_size, rng):
+    """Micro-batches drawn from one sub-dataset each (same image size, little padding), in random order."""
+    batches = []
+    for ds in data.DATASETS:
+        idx = [i for i, r in enumerate(recs) if r["dataset"] == ds]
+        rng.shuffle(idx)
+        batches += [idx[i : i + batch_size] for i in range(0, len(idx) - batch_size + 1, batch_size)]
+    rng.shuffle(batches)
+    return batches
+
+
+def evaluate(model, processor, val, modality, out, step, epoch):
+    model.eval()
+    start = time.time()
+    rows = predict(model, processor, val, modality, 16)
+    model.train()
+    with open(os.path.join(out, f"val-step{step}.jsonl"), "w") as f:
+        for r in rows:
+            f.write(json.dumps(r) + "\n")
+    m = metrics(rows)
+    log(out, {"step": step, "epoch": round(epoch, 3), "eval_s": round(time.time() - start), "val": m})
+    return m["all"]["all"]["acc50"]
+
+
+def log(out, entry):
+    print(json.dumps(entry if "val" not in entry else {**entry, "val": entry["val"]["all"]["all"]}), flush=True)
+    with open(os.path.join(out, "metrics.jsonl"), "a") as f:
+        f.write(json.dumps(entry) + "\n")
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--model", default="Qwen/Qwen3.5-4B")
+    p.add_argument("--modality", choices=["rgb", "tir"], default="rgb")
+    p.add_argument("--out", required=True)
+    p.add_argument("--epochs", type=int, default=2)
+    p.add_argument("--lr", type=float, default=1e-4)
+    p.add_argument("--warmup", type=float, default=0.03)
+    p.add_argument("--batch-size", type=int, default=4)
+    p.add_argument("--grad-accum", type=int, default=4)
+    p.add_argument("--lora-r", type=int, default=16)
+    p.add_argument("--lora-alpha", type=int, default=32)
+    p.add_argument("--lora-dropout", type=float, default=0.05)
+    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--eval-every", type=int, default=200, help="also the checkpoint interval; eval spacing doubles after epoch 1")
+    p.add_argument("--max-steps", type=int, default=0, help="stop early; the lr schedule still spans all epochs")
+    p.add_argument("--limit", type=int, default=0, help="random train subset, for smoke tests")
+    p.add_argument("--eval-limit", type=int, default=0, help="random val subset, for smoke tests")
+    args = p.parse_args()
+    os.makedirs(args.out, exist_ok=True)
+    with open(os.path.join(args.out, "args.json"), "w") as f:
+        json.dump(vars(args), f, indent=1)
+
+    set_seed(args.seed)
+    model = AutoModelForImageTextToText.from_pretrained(args.model, dtype=torch.bfloat16, device_map="cuda")
+    model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+    model.enable_input_require_grads()
+    set_seed(args.seed)  # LoRA init draws from the RNG
+    model = get_peft_model(
+        model,
+        LoraConfig(r=args.lora_r, lora_alpha=args.lora_alpha, lora_dropout=args.lora_dropout, target_modules=LLM_LINEARS),
+    )
+    trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
+    processor = load_processor(args.model, "left")
+
+    train = [r for ds in data.DATASETS for r in data.load(ds, "train")]
+    if args.limit:
+        train = random.Random(args.seed).sample(train, args.limit)
+    val = [r for ds in data.DATASETS for r in data.load(ds, "val")]
+    if args.eval_limit:
+        val = random.Random(0).sample(val, args.eval_limit)
+    rng = random.Random(args.seed)
+    steps_per_epoch = len(grouped_batches(train, args.batch_size, random.Random())) // args.grad_accum
+    total = args.epochs * steps_per_epoch
+    stop = min(args.max_steps or total, total)
+    params = [p for p in model.parameters() if p.requires_grad]
+    opt = torch.optim.AdamW(params, lr=args.lr, weight_decay=0.0)
+    sched = get_cosine_schedule_with_warmup(opt, math.ceil(args.warmup * total), total)
+    log(args.out, {
+        "trainable_params": trainable,
+        "n_train": len(train),
+        "n_val": len(val),
+        "steps_per_epoch": steps_per_epoch,
+        "total_steps": total,
+        "stop": stop,
+    })
+
+    model.train()
+    step, micro, loss_sum, n_log, t0 = 0, 0, 0.0, 0, time.time()
+    torch.cuda.reset_peak_memory_stats()
+    while step < stop:
+        loader = DataLoader(
+            train,
+            batch_sampler=grouped_batches(train, args.batch_size, rng),
+            collate_fn=partial(collate, processor=processor, modality=args.modality),
+            num_workers=6,
+        )
+        for batch in loader:
+            # LoRA weights stay fp32 for the optimizer; without this PEFT runs every adapter in fp32 (14% slower).
+            with torch.autocast("cuda", dtype=torch.bfloat16), disable_input_dtype_casting(model):
+                loss = answer_loss(model, batch.to("cuda")) / args.grad_accum
+            loss.backward()
+            loss_sum += loss.item()
+            micro += 1
+            if micro % args.grad_accum:
+                continue
+            grad_norm = torch.nn.utils.clip_grad_norm_(params, 1.0).item()
+            opt.step()
+            sched.step()
+            opt.zero_grad(set_to_none=True)
+            step += 1
+            n_log += 1
+            epoch = step / steps_per_epoch
+            if step % 10 == 0 or step == stop:
+                log(args.out, {
+                    "step": step,
+                    "epoch": round(epoch, 3),
+                    "loss": round(loss_sum / n_log, 4),
+                    "lr": sched.get_last_lr()[0],
+                    "grad_norm": round(grad_norm, 3),
+                    "s_per_step": round((time.time() - t0) / n_log, 2),
+                    "peak_mem_gb": round(torch.cuda.max_memory_allocated() / 2**30, 2),
+                })
+                loss_sum, n_log, t0 = 0.0, 0, time.time()
+            if step % args.eval_every == 0 or step == stop:
+                model.save_pretrained(os.path.join(args.out, f"step-{step}"))
+                spacing = args.eval_every if step <= steps_per_epoch else 2 * args.eval_every
+                if step % spacing == 0 or step == stop:
+                    evaluate(model, processor, val, args.modality, args.out, step, epoch)
+                t0 = time.time()  # keep checkpoint and eval time out of s_per_step
+            if step == stop:
+                break
+
+
+if __name__ == "__main__":
+    main()
