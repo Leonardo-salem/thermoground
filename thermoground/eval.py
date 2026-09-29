@@ -94,6 +94,7 @@ def main():
     processor.tokenizer.padding_side = "left"
     assert processor.image_processor.size.longest_edge == prompts.MAX_PIXELS
 
+    torch.cuda.reset_peak_memory_stats()
     start = time.time()
     rows = predict(model, processor, recs, args.modality, args.batch_size)
     # Zero-shot models sometimes reason in prose before the box; let only those run long.
@@ -113,6 +114,8 @@ def main():
         "modality": args.modality,
         "samples_per_s": round(len(rows) / elapsed, 2),
         "vis_tokens": round(sum(r["vis_tokens"] for r in rows) / len(rows), 1),
+        "batch_size": args.batch_size,
+        "peak_mem_gb": round(torch.cuda.max_memory_allocated() / 2**30, 2),
         **metrics(rows),
     }
     with open(os.path.join(args.out, "metrics.json"), "w") as f:
