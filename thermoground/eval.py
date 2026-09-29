@@ -102,7 +102,8 @@ def main():
         recs = random.Random(0).sample(recs, args.limit)
     model = AutoModelForImageTextToText.from_pretrained(args.model, dtype=torch.bfloat16, device_map="cuda")
     if args.adapter:
-        model = PeftModel.from_pretrained(model, args.adapter)
+        # merged into the bf16 weights, as it would be deployed; unmerged LoRA runs a slow fp32 path
+        model = PeftModel.from_pretrained(model, args.adapter).merge_and_unload()
     model.eval()
     processor = load_processor(args.model, "left")
 
