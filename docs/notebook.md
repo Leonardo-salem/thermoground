@@ -23,3 +23,17 @@ config: Qwen3.5-4B zero-shot, RGB only, 64 random FLIR val samples
 result: the same answers scored as absolute pixels: Acc@0.5 0.0; scored as 0..1000 relative: Acc@0.5 59.4, Acc@0.7 40.6, parse 100%. 35/64 answers had a coordinate above the 640 px image width.
 decision: all boxes in prompts, answers and training targets are 0..1000 relative to image width and height (the native format of Qwen3.5 and Qwen3-VL), not absolute pixels of the resized image. The processor's resize to multiples of 32 then does not enter the box mapping; the round-trip test covers original pixels to 0..1000 and back.
 notes: zero-shot answers come as a fenced list with a "label" that repeats the expression, which makes decoding slow (about 60 tokens per answer).
+
+## 2026-09-29 16:50  related work and numbers to beat
+config: literature check of the benchmark paper v2 (Tables 4, 7, 8, 9 and supplementary), Thermo-VL (2605.21882), and papers citing 2512.24561
+result: Thermo-VL reports no RGBT-Ground numbers (VQA on its own bench, Molmo-7B); no other paper reports on the benchmark. Best published test Acc@0.5 per cell (T4 = trained, 224 px; T9 = MLLM zero-shot, original resolution):
+
+| | test | testA | testB | testC |
+|---|---|---|---|---|
+| RefFLIR | 76.76 GLM-4.6V (T9) | 93.64 GLM-4.6V (T9) | 71.84 Qwen3-VL-Plus (T9) | 58.68 GLM-4.6V (T9) |
+| RefM3FD | 75.03 GLM-4.6V (T9) | 94.64 OneRef-B RGB (T4) | 80.75 RGBT-VGNet (T4) | 57.36 GLM-4.6V (T9) |
+| RefMFAD | 67.58 RGBT-VGNet (T4) | 91.52 HiVG-L RGB (T4) | 64.80 RGBT-VGNet (T4) | 51.73 GLM-4.6V (T9) |
+
+Val Acc@0.5 best: RGBT-VGNet 75.33 / 73.21 / 68.31. Test Acc@0.7 best: RGBT-VGNet 53.85 / 62.18 / 55.16.
+decision: for the SOTA claim, compare against this per-cell table, not only against RGBT-VGNet and GLM-4.6V. On testB, RefFLIR's reference is Qwen3-VL-Plus 71.84; on testC it is GLM-4.6V on all three.
+notes: the paper's MLLM prompt and box parsing are not described anywhere (paper, supplementary, repo, issues). Illumination codes in the supplementary are 0-3; the released files use 1-4 with the same order. Small object = box area under 1% of the image. RGBT-VGNet trains one model per sub-dataset at 224 px; the authors confirm all reported numbers use 224x224.
