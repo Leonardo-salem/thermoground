@@ -6,6 +6,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 import torch
+from peft import PeftModel
 from PIL import Image
 from transformers import AutoModelForImageTextToText, AutoProcessor
 
@@ -45,7 +46,16 @@ def metrics(rows):
     return out
 
 
+def load_processor(model_name, padding_side):
+    processor = AutoProcessor.from_pretrained(model_name, min_pixels=prompts.MIN_PIXELS, max_pixels=prompts.MAX_PIXELS)
+    processor.tokenizer.padding_side = padding_side
+    assert processor.image_processor.size.longest_edge == prompts.MAX_PIXELS
+    return processor
+
+
 def load_images(rec, modality):
+    if modality == "tir":
+        return [Image.open(rec["tir"]).convert("RGB")]
     rgb = Image.open(rec["rgb"]).convert("RGB")
     return [rgb] if modality == "rgb" else [rgb, Image.open(rec["tir"]).convert("RGB")]
 
@@ -80,7 +90,8 @@ def predict(model, processor, recs, modality, batch_size, max_new_tokens=128):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--model", default="Qwen/Qwen3.5-4B")
-    p.add_argument("--modality", choices=["rgb", "rgbt"], default="rgb")
+    p.add_argument("--modality", choices=["rgb", "tir", "rgbt"], default="rgb")
+    p.add_argument("--adapter", help="LoRA adapter directory saved by train.py")
     p.add_argument("--out", required=True)
     p.add_argument("--limit", type=int, default=0, help="random val subset, for smoke tests")
     p.add_argument("--batch-size", type=int, default=16)
@@ -89,10 +100,11 @@ def main():
     recs = [r for ds in data.DATASETS for r in data.load(ds, "val")]
     if args.limit:
         recs = random.Random(0).sample(recs, args.limit)
-    model = AutoModelForImageTextToText.from_pretrained(args.model, dtype=torch.bfloat16, device_map="cuda").eval()
-    processor = AutoProcessor.from_pretrained(args.model, min_pixels=prompts.MIN_PIXELS, max_pixels=prompts.MAX_PIXELS)
-    processor.tokenizer.padding_side = "left"
-    assert processor.image_processor.size.longest_edge == prompts.MAX_PIXELS
+    model = AutoModelForImageTextToText.from_pretrained(args.model, dtype=torch.bfloat16, device_map="cuda")
+    if args.adapter:
+        model = PeftModel.from_pretrained(model, args.adapter)
+    model.eval()
+    processor = load_processor(args.model, "left")
 
     torch.cuda.reset_peak_memory_stats()
     start = time.time()
@@ -111,6 +123,7 @@ def main():
             f.write(json.dumps(r) + "\n")
     m = {
         "model": args.model,
+        "adapter": args.adapter,
         "modality": args.modality,
         "samples_per_s": round(len(rows) / elapsed, 2),
         "vis_tokens": round(sum(r["vis_tokens"] for r in rows) / len(rows), 1),
