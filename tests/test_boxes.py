@@ -1,0 +1,52 @@
+import random
+
+import pytest
+
+from thermoground.eval import iou
+from thermoground.prompts import from_model, parse_box, to_model
+
+# FLIR, M3FD, MFAD native sizes, plus an odd M3FD size
+SIZES = [(640, 512), (1024, 768), (1280, 960), (780, 420)]
+
+
+def test_iou_known_cases():
+    assert iou([0, 0, 10, 10], [0, 0, 10, 10]) == 1
+    assert iou([0, 0, 10, 10], [5, 0, 15, 10]) == pytest.approx(50 / 150)
+    assert iou([0, 0, 10, 10], [2, 2, 8, 8]) == pytest.approx(36 / 100)
+    assert iou([0, 0, 10, 10], [10, 0, 20, 10]) == 0
+    assert iou([0, 0, 10, 10], [20, 20, 30, 30]) == 0
+    assert iou([10, 10, 0, 0], [0, 0, 10, 10]) == 0
+
+
+def test_parse_plain_json():
+    assert parse_box('{"bbox_2d": [10, 20, 30, 40]}') == [10, 20, 30, 40]
+
+
+def test_parse_code_fence():
+    text = '```json\n[\n  {"bbox_2d": [10, 20.5, 30, 40], "label": "car"}\n]\n```'
+    assert parse_box(text) == [10, 20.5, 30, 40]
+
+
+def test_parse_takes_the_box_after_bbox_2d():
+    assert parse_box('Image [1, 2, 3, 4]. {"bbox_2d": [5, 6, 7, 8]}') == [5, 6, 7, 8]
+
+
+@pytest.mark.parametrize(
+    "text", ["", "The object is not visible.", '{"bbox_2d": [1, 2, 3]}', '{"bbox_2d": "none"}', "[1, 2, 3, 4, 5]"]
+)
+def test_parse_garbage(text):
+    assert parse_box(text) is None
+
+
+@pytest.mark.parametrize("w,h", SIZES)
+def test_round_trip(w, h):
+    rng = random.Random(0)
+    for _ in range(200):
+        x1, y1 = rng.uniform(0, w - 20), rng.uniform(0, h - 20)
+        box = [x1, y1, rng.uniform(x1 + 8, w), rng.uniform(y1 + 8, h)]
+        back = from_model(to_model(box, w, h), w, h)
+        assert max(abs(a - b) for a, b in zip(box, back)) <= w / 1000 and iou(box, back) > 0.9
+
+
+def test_from_model_clamps_to_image():
+    assert from_model([-5, -5, 1010, 1200], 640, 512) == [0, 0, 640, 512]

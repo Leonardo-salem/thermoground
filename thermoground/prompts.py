@@ -1,0 +1,38 @@
+import re
+
+MIN_PIXELS = 65536
+MAX_PIXELS = 1_000_000
+
+RGB = 'Locate the object described by: "{expr}". Reply with only the bounding box as JSON.'
+RGBT = (
+    "Image 1 is an RGB image and image 2 is a thermal infrared image of the same scene. "
+    'Locate the object described by: "{expr}". The bounding box refers to image 1. '
+    "Reply with only the bounding box as JSON."
+)
+
+
+def messages(expr, n_images):
+    text = (RGB if n_images == 1 else RGBT).format(expr=expr)
+    return [{"role": "user", "content": [{"type": "image"}] * n_images + [{"type": "text", "text": text}]}]
+
+
+# Qwen3.5 and Qwen3-VL give boxes in 0..1000 of the image width and height (checked on val, see
+# docs/notebook.md), so the processor's resize to multiples of 32 does not enter the mapping.
+def to_model(box, w, h):
+    return [round(box[0] * 1000 / w), round(box[1] * 1000 / h), round(box[2] * 1000 / w), round(box[3] * 1000 / h)]
+
+
+def from_model(box, w, h):
+    x1, y1, x2, y2 = box[0] * w / 1000, box[1] * h / 1000, box[2] * w / 1000, box[3] * h / 1000
+    return [min(max(x1, 0), w), min(max(y1, 0), h), min(max(x2, 0), w), min(max(y2, 0), h)]
+
+
+_NUM = r"-?\d+(?:\.\d+)?"
+_BOX = re.compile(rf"\[\s*({_NUM})\s*,\s*({_NUM})\s*,\s*({_NUM})\s*,\s*({_NUM})\s*\]")
+
+
+def parse_box(text):
+    """First [x1, y1, x2, y2] after "bbox_2d", else the first four-number list; None if there is none."""
+    i = text.find("bbox_2d")
+    m = _BOX.search(text, max(i, 0))
+    return [float(v) for v in m.groups()] if m else None
