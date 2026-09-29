@@ -1,0 +1,124 @@
+import argparse
+import json
+import os
+import random
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+import torch
+from PIL import Image
+from transformers import AutoModelForImageTextToText, AutoProcessor
+
+from thermoground import data, prompts
+
+
+def iou(a, b):
+    iw = min(a[2], b[2]) - max(a[0], b[0])
+    ih = min(a[3], b[3]) - max(a[1], b[1])
+    if iw <= 0 or ih <= 0:
+        return 0.0
+    inter = iw * ih
+    return inter / ((a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter)
+
+
+def summarize(rows):
+    n = len(rows)
+    if n == 0:
+        return {"n": 0}
+    return {
+        "n": n,
+        "acc50": round(100 * sum(r["iou"] >= 0.5 for r in rows) / n, 2),
+        "acc70": round(100 * sum(r["iou"] >= 0.7 for r in rows) / n, 2),
+        "parse": round(100 * sum(r["pred"] is not None for r in rows) / n, 2),
+    }
+
+
+def metrics(rows):
+    out = {}
+    for ds in data.DATASETS + ("all",):
+        sel = [r for r in rows if ds in ("all", r["dataset"])]
+        out[ds] = {
+            "all": summarize(sel),
+            "weak": summarize([r for r in sel if r["light"] in data.WEAK]),
+            "normal": summarize([r for r in sel if r["light"] not in data.WEAK]),
+        }
+    return out
+
+
+def load_images(rec, modality):
+    rgb = Image.open(rec["rgb"]).convert("RGB")
+    return [rgb] if modality == "rgb" else [rgb, Image.open(rec["tir"]).convert("RGB")]
+
+
+@torch.no_grad()
+def predict(model, processor, recs, modality, batch_size, max_new_tokens=128):
+    rows = []
+    pool = ThreadPoolExecutor(8)
+    for i in range(0, len(recs), batch_size):
+        batch = recs[i : i + batch_size]
+        images = list(pool.map(lambda r: load_images(r, modality), batch))
+        texts = [
+            processor.apply_chat_template(
+                prompts.messages(r["expr"], len(ims)), tokenize=False, add_generation_prompt=True, enable_thinking=False
+            )
+            for r, ims in zip(batch, images)
+        ]
+        inputs = processor(
+            text=texts, images=[im for ims in images for im in ims], padding=True, return_tensors="pt"
+        ).to(model.device)
+        out = model.generate(**inputs, max_new_tokens=max_new_tokens, do_sample=False)
+        answers = processor.batch_decode(out[:, inputs["input_ids"].shape[1] :], skip_special_tokens=True)
+        vis_tokens = (inputs["image_grid_thw"].prod(-1) // 4).view(len(batch), -1).sum(-1).tolist()
+        for r, ims, text, n in zip(batch, images, answers, vis_tokens):
+            w, h = ims[0].size
+            box = prompts.parse_box(text)
+            pred = prompts.from_model(box, w, h) if box else None
+            rows.append({**r, "raw": text, "pred": pred, "iou": iou(pred, r["box"]) if pred else 0.0, "vis_tokens": n})
+    return rows
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--model", default="Qwen/Qwen3.5-4B")
+    p.add_argument("--modality", choices=["rgb", "rgbt"], default="rgb")
+    p.add_argument("--out", required=True)
+    p.add_argument("--limit", type=int, default=0, help="random val subset, for smoke tests")
+    p.add_argument("--batch-size", type=int, default=16)
+    args = p.parse_args()
+
+    recs = [r for ds in data.DATASETS for r in data.load(ds, "val")]
+    if args.limit:
+        recs = random.Random(0).sample(recs, args.limit)
+    model = AutoModelForImageTextToText.from_pretrained(args.model, dtype=torch.bfloat16, device_map="cuda").eval()
+    processor = AutoProcessor.from_pretrained(args.model, min_pixels=prompts.MIN_PIXELS, max_pixels=prompts.MAX_PIXELS)
+    processor.tokenizer.padding_side = "left"
+    assert processor.image_processor.size.longest_edge == prompts.MAX_PIXELS
+
+    start = time.time()
+    rows = predict(model, processor, recs, args.modality, args.batch_size)
+    # Zero-shot models sometimes reason in prose before the box; let only those run long.
+    retry = [i for i, r in enumerate(rows) if r["pred"] is None]
+    if retry:
+        again = predict(model, processor, [recs[i] for i in retry], args.modality, args.batch_size, 1024)
+        for i, r in zip(retry, again):
+            rows[i] = r
+    elapsed = time.time() - start
+
+    os.makedirs(args.out, exist_ok=True)
+    with open(os.path.join(args.out, "predictions.jsonl"), "w") as f:
+        for r in rows:
+            f.write(json.dumps(r) + "\n")
+    m = {
+        "model": args.model,
+        "modality": args.modality,
+        "samples_per_s": round(len(rows) / elapsed, 2),
+        "vis_tokens": round(sum(r["vis_tokens"] for r in rows) / len(rows), 1),
+        **metrics(rows),
+    }
+    with open(os.path.join(args.out, "metrics.json"), "w") as f:
+        json.dump(m, f, indent=1)
+    print(json.dumps({k: v["all"] for k, v in m.items() if isinstance(v, dict)}))
+
+
+if __name__ == "__main__":
+    main()
