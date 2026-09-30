@@ -91,7 +91,7 @@ def log(out, entry):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--model", default="Qwen/Qwen3.5-4B")
-    p.add_argument("--modality", choices=["rgb", "tir"], default="rgb")
+    p.add_argument("--modality", choices=["rgb", "tir", "rgbt"], default="rgb")
     p.add_argument("--out", required=True)
     p.add_argument("--epochs", type=int, default=2)
     p.add_argument("--lr", type=float, default=1e-4)
