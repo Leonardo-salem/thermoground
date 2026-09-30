@@ -1,7 +1,7 @@
 # Status
 
-- Stage: S1. S0 done (base Qwen3.5-4B). S1 rgb full run (runs/s1_rgb.sh) in progress, detached; S1 tir not started.
-- Best val Acc@0.5: S1 rgb step 800: 77.46 overall (FLIR 74.34 / M3FD 79.17 / MFAD 78.74, weak light 74.56); zero-shot 67.81.
-- Open: branch exp/s1-rgb (issue #11), no PR yet; runs/s1_rgb/ holds adapters every 200 steps and val-step*.jsonl.
-- Next: decide at step 1,200 (flat vs step 800 -> stop and run a 1-epoch schedule; rising -> continue); then S1 tir (smoke, pilot, full).
+- Stage: S1. S1 rgb done (gate passed); S1 tir next (smoke, pilot, full run).
+- Best val Acc@0.5: S1 rgb step 3324, merged: 81.94 overall (FLIR 78.95 / M3FD 82.14 / MFAD 83.36, weak light 79.07); zero-shot rgb 67.81, tir 55.81.
+- Open: none after the S1 rgb PR merges; next branch exp/s1-tir.
+- Next: S1 tir with the S1 rgb config; then S2 (rgb+tir as two images; needs gradient checkpointing or batch 1 for memory).
 - Blocking: nothing.

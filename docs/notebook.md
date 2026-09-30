@@ -87,3 +87,29 @@ config: arXiv title/abstract and full-text web search, Google Scholar cited-by, 
 result: no paper, repo, model card or leaderboard reports new RGBT-GroundBench results; the benchmark paper (v2) remains the only source. Six citing papers mention it in related work only. Sota2 lists the paper's v1 numbers. Related RGB-T/infrared grounding work (RGBX-R1, RIS-FUSION on M3FD with its own referring masks, RT-RMOT) uses other data or tasks and is not comparable.
 decision: the per-cell table from the 16:50 entry stays the reference for the SOTA claim.
 notes: the authors confirmed in repo issue #4 that all trained numbers use 224x224 input; in the same issue a user reproduced about 68 Acc@0.5 on RefM3FD against the paper's 73.
+
+## 2026-09-30 03:00  s1 rgb-only, full run
+config: runs/s1_rgb.sh (LoRA r16/a32/dropout 0.05 on all LLM linears, lr 1e-4 cosine over 2 epochs = 3,324 steps, 3% warmup, batch 2 x accum 8, no gradient checkpointing, seed 0); 4.3-4.9 s/step, 4 h 15 min of training plus 13 val evals of ~10 min
+result: val Acc@0.5 per eval step (zero-shot 67.81 / 67.11 / 73.81 / 67.36 / 63.00 / 71.71 / 56.05):
+
+| step | all | FLIR | M3FD | MFAD | weak | normal | all Acc@0.7 |
+|---|---|---|---|---|---|---|---|
+| 200 | 73.72 | 70.89 | 77.98 | 74.52 | 69.49 | 77.14 | 62.16 |
+| 400 | 75.54 | 73.03 | 77.38 | 76.51 | 72.25 | 78.20 | 63.68 |
+| 600 | 77.02 | 74.18 | 80.36 | 77.95 | 73.68 | 79.72 | 64.96 |
+| 800 | 77.46 | 74.34 | 79.17 | 78.74 | 74.56 | 79.80 | 65.50 |
+| 1000 | 79.38 | 76.64 | 79.76 | 80.65 | 76.21 | 81.94 | 67.57 |
+| 1200 | 79.23 | 75.49 | 77.98 | 81.21 | 76.76 | 81.23 | 66.49 |
+| 1400 | 79.82 | 78.45 | 78.57 | 80.65 | 77.20 | 81.94 | 67.37 |
+| 1600 | 79.38 | 77.30 | 78.57 | 80.49 | 76.32 | 81.85 | 67.77 |
+| 2000 | 81.40 | 78.29 | 81.55 | 82.88 | 79.52 | 82.92 | 69.64 |
+| 2400 | 81.79 | 79.28 | 81.55 | 83.04 | 79.07 | 83.99 | 69.69 |
+| 2800 | 82.19 | 79.44 | 82.14 | 83.52 | 79.19 | 84.61 | 70.18 |
+| 3200 | 81.99 | 79.77 | 80.95 | 83.20 | 79.52 | 83.99 | 70.13 |
+| 3324 | 82.19 | 79.77 | 82.74 | 83.28 | 79.41 | 84.43 | 70.37 |
+
+Final vs zero-shot (paired McNemar): all p = 1e-57, FLIR 1e-14, M3FD 0.004, MFAD 9e-43, weak light 5e-31; small objects (<1% area) 73.59 vs 55.75; normal-size 95.28 vs 86.21. Parse 100% at every eval. 205/2,032 answers with IoU 0 (wrong object), down from 336 at step 200. No vertical box drift (mean signed centre error under 0.2% of the image).
+decision: S1-rgb checkpoint = step 3324 (ties step 2800 on Acc@0.5, higher Acc@0.7 and M3FD). Gate for rgb passed (above zero-shot on all three sub-datasets, all significant). The plateau rule checked at 800/1200 did not trigger: 1000 vs 800 p=0.001, 1200 vs 800 p=0.006; 2000 vs 1400 p=0.006, so the second epoch with decaying lr added about 2 points. Next: S1 tir with the same config.
+result (deployed form): eval.py with the step-3324 adapter merged into the bf16 weights: Acc@0.5 81.94 (FLIR 78.95 / M3FD 82.14 / MFAD 83.36, weak 79.07, normal 84.25), Acc@0.7 70.67, parse 100%; 4.28 samples/s at batch 16, 758 visual tokens per sample, peak 16.0 GB. 5 of 2,032 answers differ from the in-training eval (merge rounding); the merged number is the one carried to S4.
+result (TIR-only zero-shot baseline for the tir gate): Acc@0.5 55.81 (FLIR 61.84 / M3FD 57.14 / MFAD 52.71, weak 52.97, normal 58.10), Acc@0.7 43.36, parse 99.9%.
+notes: peak memory crept from 26 GB to 44 GB over the run (allocator growth with variable image sizes plus in-training evals); S2 doubles the image tokens, so it needs gradient checkpointing or batch 1. Val numbers from checkpoint selection are slightly optimistic; test stays untouched until S4.
