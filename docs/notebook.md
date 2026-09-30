@@ -119,3 +119,27 @@ config: runs/s1_tir_pilot.sh (S1 rgb config on the thermal image only, stopped a
 result: val Acc@0.5 (TIR zero-shot in brackets): step 200 66.78; step 400 69.19 (55.81): FLIR 76.81 (61.84), M3FD 70.83 (57.14), MFAD 65.29 (52.71), weak 65.53 (52.97), small objects 56.81 (45.88); Acc@0.7 55.71; parse 100%. Loss 0.53 -> 0.47, grad norm 0.4-0.5.
 decision: healthy; full run (runs/s1_tir.sh) started 04:08.
 notes: on FLIR, thermal alone beats RGB alone at the same step (76.81 vs 73.03 at step 400), consistent with its many night frames; on MFAD RGB is far ahead (76.51 vs 65.29). RGB-TIR registration looks fine: for answers on the right object (IoU >= 0.3) the mean box-centre offset of TIR predictions is under 2 px on every sub-dataset, the same as RGB; an apparent +1-2% horizontal shift over all answers comes from wrong-object answers only. So the S3 assumption that RGB and TIR token grids align holds at the level we can measure.
+
+## 2026-09-30 11:00  s1 tir-only, full run
+config: runs/s1_tir.sh (S1 rgb config on the thermal image only; expandable_segments allocator); 4.5-4.8 s/step
+result: val Acc@0.5 per eval step (TIR zero-shot 55.81 / 61.84 / 57.14 / 52.71 / 52.97 / 58.10 / 43.36):
+
+| step | all | FLIR | M3FD | MFAD | weak | normal | all Acc@0.7 |
+|---|---|---|---|---|---|---|---|
+| 200 | 66.83 | 74.84 | 67.86 | 62.82 | 62.56 | 70.28 | 53.49 |
+| 400 | 69.73 | 75.82 | 70.83 | 66.64 | 67.07 | 71.89 | 56.50 |
+| 600 | 70.67 | 76.81 | 72.02 | 67.52 | 67.51 | 73.22 | 56.20 |
+| 800 | 71.36 | 77.47 | 69.05 | 68.71 | 68.61 | 73.58 | 57.97 |
+| 1000 | 72.64 | 77.80 | 70.24 | 70.46 | 70.26 | 74.56 | 59.01 |
+| 1200 | 73.33 | 78.29 | 72.62 | 71.02 | 70.04 | 75.98 | 59.30 |
+| 1400 | 73.57 | 78.78 | 70.83 | 71.42 | 72.25 | 74.64 | 59.74 |
+| 1600 | 74.46 | 79.61 | 72.62 | 72.21 | 71.81 | 76.60 | 60.78 |
+| 2000 | 75.59 | 80.76 | 73.21 | 73.41 | 73.13 | 77.58 | 62.16 |
+| 2400 | 76.13 | 79.77 | 75.60 | 74.44 | 73.24 | 78.47 | 63.19 |
+| 2800 | 76.43 | 81.58 | 76.19 | 73.96 | 73.57 | 78.74 | 62.94 |
+| 3200 | 76.62 | 81.09 | 77.38 | 74.36 | 74.01 | 78.74 | 63.78 |
+| 3324 | 76.48 | 81.25 | 76.19 | 74.20 | 73.57 | 78.83 | 63.83 |
+
+Step 3324 merged into bf16 (eval.py): Acc@0.5 76.23 (FLIR 81.41 / M3FD 75.60 / MFAD 73.81, weak 73.24, normal 78.65), Acc@0.7 63.44, parse 100%, 4.42 samples/s, 758 visual tokens, peak 16.0 GB. Final vs TIR zero-shot (paired McNemar): all p = 1e-85, every sub-dataset p < 1e-6; small objects 65.28 vs 45.88.
+decision: S1-tir checkpoint = step 3324 (step 3200 is 3 samples higher on Acc@0.5, not significant; same rule as S1 rgb). S1 gate passed for both runs. Next S2.
+notes: RGB vs TIR on the same val samples (merged S1 models): RGB right only 236, TIR right only 120; "either right" oracle 87.84 overall vs 81.94 for RGB (FLIR 89.31, M3FD 88.10, MFAD 87.10, weak light 86.56 vs 79.07). That 6-point oracle gap is the headroom for S2/S3. On FLIR the TIR model beats the RGB model (81.41 vs 78.95); on MFAD RGB is far ahead (83.36 vs 73.81). Peak training memory stayed at 30.7 GB with expandable_segments (RGB run crept to 44 GB without it).
