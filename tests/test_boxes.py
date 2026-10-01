@@ -3,7 +3,7 @@ import random
 import pytest
 
 from thermoground.eval import iou
-from thermoground.prompts import from_model, parse_box, to_model
+from thermoground.prompts import MAX_EXPR_CHARS, from_model, messages, parse_box, to_model
 
 # FLIR, M3FD, MFAD native sizes, plus an odd M3FD size
 SIZES = [(640, 512), (1024, 768), (1280, 960), (780, 420)]
@@ -50,3 +50,8 @@ def test_round_trip(w, h):
 
 def test_from_model_clamps_to_image():
     assert from_model([-5, -5, 1010, 1200], 640, 512) == [0, 0, 640, 512]
+
+
+def test_long_expressions_are_capped():
+    text = messages("a" * 10_000, 1)[0]["content"][-1]["text"]
+    assert len(text) < MAX_EXPR_CHARS + 200
