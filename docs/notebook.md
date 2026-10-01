@@ -143,3 +143,32 @@ result: val Acc@0.5 per eval step (TIR zero-shot 55.81 / 61.84 / 57.14 / 52.71 /
 Step 3324 merged into bf16 (eval.py): Acc@0.5 76.23 (FLIR 81.41 / M3FD 75.60 / MFAD 73.81, weak 73.24, normal 78.65), Acc@0.7 63.44, parse 100%, 4.42 samples/s, 758 visual tokens, peak 16.0 GB. Final vs TIR zero-shot (paired McNemar): all p = 1e-85, every sub-dataset p < 1e-6; small objects 65.28 vs 45.88.
 decision: S1-tir checkpoint = step 3324 (step 3200 is 3 samples higher on Acc@0.5, not significant; same rule as S1 rgb). S1 gate passed for both runs. Next S2.
 notes: RGB vs TIR on the same val samples (merged S1 models): RGB right only 236, TIR right only 120; "either right" oracle 87.84 overall vs 81.94 for RGB (FLIR 89.31, M3FD 88.10, MFAD 87.10, weak light 86.56 vs 79.07). That 6-point oracle gap is the headroom for S2/S3. On FLIR the TIR model beats the RGB model (81.41 vs 78.95); on MFAD RGB is far ahead (83.36 vs 73.81). Peak training memory stayed at 30.7 GB with expandable_segments (RGB run crept to 44 GB without it).
+
+## 2026-09-30 13:25  s2 rgb+tir as two images: smoke and pilot (steps 0-400)
+config: train.py --modality rgbt (only change: the modality choice); batch 1 x accum 16 without gradient checkpointing (MFAD, two images: 0.588 s/sample and 25.5 GB; checkpointing at batch 2: 0.863 s/sample, 11.6 GB; no checkpointing at batch 2: 41.5 GB, too close to 48 GB with in-training evals). Batch 1 is below the plan's 2-4 per device; effective batch stays 16.
+result: smoke: loss 0.57 -> 0.34 -> 0.12 over 30 steps, parse 100%. Pilot val Acc@0.5 (S1 rgb at the same step in brackets): step 200 77.02 (73.72), step 400 79.04 (75.54): FLIR 80.43 (73.03), M3FD 78.57 (77.38), MFAD 78.42 (76.51), weak 77.20 (72.25), small objects 70.01; Acc@0.7 68.11; parse 100%. 8.8-9.1 s/step; val eval 15 min (twice the image tokens).
+decision: healthy; full run (runs/s2_rgbt.sh) started about 12:20, ended about 23:45.
+
+## 2026-10-01 00:05  s2 rgb+tir as two images, full run
+config: runs/s2_rgbt.sh (S1 config with --modality rgbt, batch 1 x accum 16, no gradient checkpointing); 8.7-9.1 s/step, about 8 h of training plus 13 val evals of 15 min
+result: val Acc@0.5 per eval step:
+
+| step | all | FLIR | M3FD | MFAD | weak | normal | all Acc@0.7 |
+|---|---|---|---|---|---|---|---|
+| 200 | 77.31 | 79.28 | 78.57 | 76.19 | 75.22 | 79.00 | 66.19 |
+| 400 | 78.15 | 79.28 | 78.57 | 77.55 | 75.99 | 79.89 | 67.27 |
+| 600 | 79.08 | 79.44 | 79.17 | 78.90 | 76.43 | 81.23 | 67.91 |
+| 800 | 80.07 | 81.25 | 81.55 | 79.30 | 77.75 | 81.94 | 68.26 |
+| 1000 | 80.81 | 80.92 | 78.57 | 81.05 | 78.30 | 82.83 | 69.78 |
+| 1200 | 81.89 | 83.39 | 81.55 | 81.21 | 79.30 | 83.99 | 70.77 |
+| 1400 | 81.64 | 82.89 | 81.55 | 81.05 | 79.52 | 83.36 | 70.62 |
+| 1600 | 83.42 | 85.53 | 81.55 | 82.64 | 80.95 | 85.41 | 72.59 |
+| 2000 | 83.46 | 85.53 | 82.14 | 82.64 | 81.83 | 84.79 | 72.98 |
+| 2400 | 84.35 | 85.03 | 82.14 | 84.32 | 82.71 | 85.68 | 73.57 |
+| 2800 | 84.65 | 86.18 | 80.95 | 84.39 | 82.27 | 86.57 | 74.75 |
+| 3200 | 84.89 | 86.18 | 82.74 | 84.55 | 82.82 | 86.57 | 74.75 |
+| 3324 | 84.65 | 85.86 | 82.74 | 84.32 | 82.38 | 86.48 | 74.90 |
+
+Step 3324 merged into bf16 (eval.py): Acc@0.5 84.65 (FLIR 85.69 / M3FD 83.93 / MFAD 84.24, weak 82.71, normal 86.21), Acc@0.7 74.80, parse 100%; 2.68 samples/s at batch 16 (S1 rgb 4.28), 1,516 visual tokens per sample (S1 758), peak 19.2 GB. Against S1 rgb on the same samples (paired McNemar): all +2.71 (106 gained, 51 lost, p=1e-5), FLIR +6.74 (p=3e-6), M3FD +1.79 (p=0.65), MFAD +0.88 (p=0.20), weak light +3.64 (p=2e-4), normal +1.96 (p=0.02).
+decision: S2 checkpoint = step 3324 (step 3200 is 5 samples higher, not significant; same rule as S1). Gate passed: at or above S1 rgb overall and higher on weak light, both significant. Per the plan's note: S2 already clears every test target on val by a clear margin (FLIR 85.69 vs 76.76, M3FD 83.93 vs 75.03, MFAD 84.24 vs 67.58), with the val/test caveats in the 16:15 2026-09-30 analysis; S3 still runs, it is the contribution. S3 plan: val every 400 steps, ablations on a 1-epoch schedule (logged 2026-09-30).
+notes: the thermal image helps most on FLIR (+6.7, many night frames) and in weak light; MFAD gains little over RGB. Twice the tokens costs 37% of throughput (4.28 -> 2.68 samples/s): the cost S3 is meant to remove.
