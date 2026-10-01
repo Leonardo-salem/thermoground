@@ -3,14 +3,16 @@ import json
 import math
 import os
 import random
+import shutil
 import time
 from functools import partial
 
 os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
 
 import torch
-from peft import LoraConfig, PeftModel, get_peft_model
+from peft import LoraConfig, PeftModel, get_peft_model, set_peft_model_state_dict
 from peft.helpers import disable_input_dtype_casting
+from safetensors.torch import load_file
 from torch.utils.data import DataLoader
 from transformers import AutoModelForImageTextToText, get_cosine_schedule_with_warmup, set_seed
 
@@ -88,6 +90,27 @@ def evaluate(model, fusion, processor, val, modality, out, step, epoch):
     return m["all"]["all"]["acc50"]
 
 
+def save_state(out, model, fusion, opt, sched, step, micro, epoch_idx, pos):
+    """Everything needed to continue the run: weights, optimizer, schedule, RNG and data position."""
+    tmp, last = os.path.join(out, "last.tmp"), os.path.join(out, "last")
+    shutil.rmtree(tmp, ignore_errors=True)
+    model.save_pretrained(tmp)
+    if fusion is not None:
+        fusion.save(os.path.join(tmp, "fusion.safetensors"))
+    state = {"step": step, "micro": micro, "epoch_idx": epoch_idx, "pos": pos, "opt": opt.state_dict()}
+    state |= {"sched": sched.state_dict(), "cpu_rng": torch.get_rng_state(), "cuda_rng": torch.cuda.get_rng_state_all()}
+    torch.save(state, os.path.join(tmp, "state.pt"))
+    shutil.rmtree(last, ignore_errors=True)
+    os.rename(tmp, last)
+
+
+def logged_val_steps(out):
+    path = os.path.join(out, "metrics.jsonl")
+    if not os.path.exists(path):
+        return set()
+    return {e["step"] for e in map(json.loads, open(path)) if "val" in e}
+
+
 def log(out, entry):
     print(json.dumps(entry if "val" not in entry else {**entry, "val": entry["val"]["all"]["all"]}), flush=True)
     with open(os.path.join(out, "metrics.jsonl"), "a") as f:
@@ -122,6 +145,7 @@ def main():
     p.add_argument("--max-steps", type=int, default=0, help="stop early; the lr schedule still spans all epochs")
     p.add_argument("--limit", type=int, default=0, help="random train subset, for smoke tests")
     p.add_argument("--eval-limit", type=int, default=0, help="random val subset, for smoke tests")
+    p.add_argument("--resume", action="store_true", help="continue from <out>/last if it exists")
     args = p.parse_args()
     os.makedirs(args.out, exist_ok=True)
     with open(os.path.join(args.out, "args.json"), "w") as f:
@@ -171,6 +195,17 @@ def main():
     stop = min(args.max_steps or total, total)
     opt = torch.optim.AdamW(groups, lr=args.lr, weight_decay=0.0)
     sched = get_cosine_schedule_with_warmup(opt, math.ceil(args.warmup * total), total)
+    start = None
+    if args.resume and os.path.isdir(os.path.join(args.out, "last")):
+        last = os.path.join(args.out, "last")
+        set_peft_model_state_dict(model, load_file(os.path.join(last, "adapter_model.safetensors")))
+        if fusion is not None:
+            fusion.load(os.path.join(last, "fusion.safetensors"))
+        start = torch.load(os.path.join(last, "state.pt"), weights_only=False)
+        opt.load_state_dict(start["opt"])
+        sched.load_state_dict(start["sched"])
+        torch.set_rng_state(start["cpu_rng"])
+        torch.cuda.set_rng_state_all(start["cuda_rng"])
     log(args.out, {
         "trainable_params": trainable,
         "n_train": len(train),
@@ -182,15 +217,27 @@ def main():
 
     model.train()
     step, micro, loss_sum, n_log, t0 = 0, 0, 0.0, 0, time.time()
+    epoch_idx, skip = 0, 0
+    if start is not None:
+        step, micro, epoch_idx, skip = start["step"], start["micro"], start["epoch_idx"], start["pos"]
+        for _ in range(epoch_idx):
+            grouped_batches(train, args.batch_size, rng)  # replay the data order of the finished epochs
+        log(args.out, {"resumed_at_step": step})
+        spacing = args.eval_every if step <= steps_per_epoch else args.eval_every_late
+        if (step % spacing == 0 or step == stop) and step not in logged_val_steps(args.out):
+            evaluate(model, fusion, processor, val, args.modality, args.out, step, step / steps_per_epoch)
     torch.cuda.reset_peak_memory_stats()
     while step < stop:
+        batches = grouped_batches(train, args.batch_size, rng)
         loader = DataLoader(
             train,
-            batch_sampler=grouped_batches(train, args.batch_size, rng),
+            batch_sampler=batches[skip:],
             collate_fn=partial(collate, processor=processor, modality=args.modality),
             num_workers=6,
         )
+        pos, skip = skip, 0
         for batch in loader:
+            pos += 1
             batch = batch.to("cuda")
             if fusion is not None:
                 fusion.tir = (batch.pop("tir_pixel_values"), batch.pop("tir_grid_thw"))
@@ -225,6 +272,7 @@ def main():
                 model.save_pretrained(os.path.join(args.out, f"step-{step}"))
                 if fusion is not None:
                     fusion.save(os.path.join(args.out, f"step-{step}", "fusion.safetensors"))
+                save_state(args.out, model, fusion, opt, sched, step, micro, epoch_idx, pos)
             spacing = args.eval_every if step <= steps_per_epoch else args.eval_every_late
             evaluate_now = step % spacing == 0 or step == stop
             if evaluate_now:
@@ -233,6 +281,7 @@ def main():
                 t0 = time.time()  # keep checkpoint and eval time out of s_per_step
             if step == stop:
                 break
+        epoch_idx += 1
 
 
 if __name__ == "__main__":
