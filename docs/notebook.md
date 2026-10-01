@@ -250,3 +250,9 @@ config: scripts/smoke.sh trgb --early-exit 8 --batch-size 1 --grad-accum 16 --no
 result: smoke: loss 0.70 / 0.42 / 0.21 at steps 10 / 20 / 30, parse 100% on 64 val, 7.6 s/step (0.48 s/sample; S2 0.59), 19.2 GB peak. Resume: A-B adapter distance 0.12 / 0.34 / 0.60 at steps 10 / 20 / 30, so 0.21 of drift over 10 steps without a resume and 0.26 with one, against a 10-step update of 0.91; a lost optimizer state or a wrong data order would show up at the scale of the update.
 decision: resume merged (PR #42); full runs from now on use --resume and are restarted by re-running their script. Pilot launched: runs/s3_ee8_pilot.sh.
 notes: after pkill -TERM the training process kept its 20 GB on the GPU until a DataLoader worker it left behind (parent PID 1, blocked in poll) was killed. After stopping a run, check for leftover workers before launching the next one.
+
+## 2026-10-01 21:57  s3 early-exit pilot, k = 8: level with RGB alone
+config: runs/s3_ee8_pilot.sh (thermal first, thermal tokens dropped after layer 8, fresh LLM LoRA, batch 1 x 16, 800 steps)
+result: val Acc@0.5 at steps 400 / 800: 75.98 / 76.77 (S1 rgb 75.54 / 77.46, S2 78.15 / 80.07). At 800: FLIR 74.01 / M3FD 77.38 / MFAD 78.03, weak 73.90; paired vs S1 rgb +80 / -94 (p=0.32), vs S2 +60 / -127 (p=1e-6). Loss at 800: 0.398 (S1 rgb 0.403, S2 0.378). 7.2 s/step (S2 8.7), 19.8 GB peak (S2 25.3).
+decision: k = 8 fails: within the first 8 layers the RGB and text tokens do not pick up what S2 gets from thermal, even with training. Next k = 16 (runs/s3_ee16.sh), launched as the full 2-epoch run with --resume and stopped at step 400 or 800 if it is not ahead of RGB alone, so a good start needs no restart. Ablations move to after S4 (user's call); a result that would change the final model, such as k, is settled before S4.
+notes: if k = 16 also stays at RGB level, the order is the next suspect (thermal first, box on image 2); the control is thermal first with no drop.
