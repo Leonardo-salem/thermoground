@@ -11,6 +11,7 @@ from PIL import Image
 from transformers import AutoModelForImageTextToText, AutoProcessor
 
 from thermoground import data, prompts
+from thermoground.fusion import Fusion, attach
 
 
 def iou(a, b):
@@ -60,22 +61,31 @@ def load_images(rec, modality):
     return [rgb] if modality == "rgb" else [rgb, Image.open(rec["tir"]).convert("RGB")]
 
 
+def tir_inputs(processor, images):
+    """TIR images for the fusion module; same preprocessing as RGB, never shown to the LLM as tokens."""
+    t = processor.image_processor(images=images, return_tensors="pt")
+    return t["pixel_values"], t["image_grid_thw"]
+
+
 @torch.no_grad()
-def predict(model, processor, recs, modality, batch_size, max_new_tokens=128):
+def predict(model, processor, recs, modality, batch_size, max_new_tokens=128, fusion=None):
     rows = []
     pool = ThreadPoolExecutor(8)
     for i in range(0, len(recs), batch_size):
         batch = recs[i : i + batch_size]
         images = list(pool.map(lambda r: load_images(r, modality), batch))
+        llm_images = [ims[:1] for ims in images] if modality == "fused" else images
         texts = [
             processor.apply_chat_template(
                 prompts.messages(r["expr"], len(ims)), tokenize=False, add_generation_prompt=True, enable_thinking=False
             )
-            for r, ims in zip(batch, images)
+            for r, ims in zip(batch, llm_images)
         ]
         inputs = processor(
-            text=texts, images=[im for ims in images for im in ims], padding=True, return_tensors="pt"
+            text=texts, images=[im for ims in llm_images for im in ims], padding=True, return_tensors="pt"
         ).to(model.device)
+        if modality == "fused":
+            fusion.tir = tir_inputs(processor, [ims[1] for ims in images])
         out = model.generate(**inputs, max_new_tokens=max_new_tokens, do_sample=False)
         answers = processor.batch_decode(out[:, inputs["input_ids"].shape[1] :], skip_special_tokens=True)
         vis_tokens = (inputs["image_grid_thw"].prod(-1) // 4).view(len(batch), -1).sum(-1).tolist()
@@ -90,8 +100,9 @@ def predict(model, processor, recs, modality, batch_size, max_new_tokens=128):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--model", default="Qwen/Qwen3.5-4B")
-    p.add_argument("--modality", choices=["rgb", "tir", "rgbt"], default="rgb")
+    p.add_argument("--modality", choices=["rgb", "tir", "rgbt", "fused"], default="rgb")
     p.add_argument("--adapter", help="LoRA adapter directory saved by train.py")
+    p.add_argument("--fusion", help="fusion.safetensors saved by train.py, for --modality fused")
     p.add_argument("--out", required=True)
     p.add_argument("--limit", type=int, default=0, help="random val subset, for smoke tests")
     p.add_argument("--batch-size", type=int, default=16)
@@ -104,16 +115,22 @@ def main():
     if args.adapter:
         # merged into the bf16 weights, as it would be deployed; unmerged LoRA runs a slow fp32 path
         model = PeftModel.from_pretrained(model, args.adapter).merge_and_unload()
+    fusion = None
+    if args.modality == "fused":
+        fusion = Fusion(model.model.visual)
+        fusion.load(args.fusion)
+        fusion.merge()
+        attach(model, fusion)
     model.eval()
     processor = load_processor(args.model, "left")
 
     torch.cuda.reset_peak_memory_stats()
     start = time.time()
-    rows = predict(model, processor, recs, args.modality, args.batch_size)
+    rows = predict(model, processor, recs, args.modality, args.batch_size, fusion=fusion)
     # Zero-shot models sometimes reason in prose before the box; let only those run long.
     retry = [i for i, r in enumerate(rows) if r["pred"] is None]
     if retry:
-        again = predict(model, processor, [recs[i] for i in retry], args.modality, args.batch_size, 1024)
+        again = predict(model, processor, [recs[i] for i in retry], args.modality, args.batch_size, 1024, fusion)
         for i, r in zip(retry, again):
             rows[i] = r
     elapsed = time.time() - start
@@ -125,6 +142,7 @@ def main():
     m = {
         "model": args.model,
         "adapter": args.adapter,
+        "fusion": args.fusion,
         "modality": args.modality,
         "samples_per_s": round(len(rows) / elapsed, 2),
         "vis_tokens": round(sum(r["vis_tokens"] for r in rows) / len(rows), 1),
