@@ -14,8 +14,16 @@ RGBT = (
 )
 
 
-def messages(expr, n_images):
-    text = (RGB if n_images == 1 else RGBT).format(expr=expr[:MAX_EXPR_CHARS])
+TRGB = (
+    "Image 1 is a thermal infrared image and image 2 is an RGB image of the same scene. "
+    'Locate the object described by: "{expr}". The bounding box refers to image 2. '
+    "Reply with only the bounding box as JSON."
+)
+
+
+def messages(expr, n_images, tir_first=False):
+    template = RGB if n_images == 1 else TRGB if tir_first else RGBT
+    text = template.format(expr=expr[:MAX_EXPR_CHARS])
     return [{"role": "user", "content": [{"type": "image"}] * n_images + [{"type": "text", "text": text}]}]
 
 
