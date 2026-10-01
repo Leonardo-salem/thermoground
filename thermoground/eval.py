@@ -12,7 +12,7 @@ from safetensors import safe_open
 from transformers import AutoModelForImageTextToText, AutoProcessor
 
 from thermoground import data, prompts
-from thermoground.fusion import Fusion, attach
+from thermoground.fusion import Fusion, attach, attach_early_exit, image_span
 
 
 def iou(a, b):
@@ -59,7 +59,22 @@ def load_images(rec, modality):
     if modality == "tir":
         return [Image.open(rec["tir"]).convert("RGB")]
     rgb = Image.open(rec["rgb"]).convert("RGB")
-    return [rgb] if modality == "rgb" else [rgb, Image.open(rec["tir"]).convert("RGB")]
+    if modality == "rgb":
+        return [rgb]
+    tir = Image.open(rec["tir"]).convert("RGB")
+    return [tir, rgb] if modality == "trgb" else [rgb, tir]
+
+
+def size_batches(recs, batch_size):
+    """Consecutive records of the same image size, so every row drops the same number of tokens."""
+    out = []
+    for r in recs:
+        size = Image.open(r["rgb"]).size
+        if out and out[-1][0] == size and len(out[-1][1]) < batch_size:
+            out[-1][1].append(r)
+        else:
+            out.append((size, [r]))
+    return [b for _, b in out]
 
 
 def tir_inputs(processor, images):
@@ -69,16 +84,22 @@ def tir_inputs(processor, images):
 
 
 @torch.no_grad()
-def predict(model, processor, recs, modality, batch_size, max_new_tokens=128, fusion=None):
+def predict(model, processor, recs, modality, batch_size, max_new_tokens=128, fusion=None, early_exit=None):
     rows = []
     pool = ThreadPoolExecutor(8)
-    for i in range(0, len(recs), batch_size):
-        batch = recs[i : i + batch_size]
+    if early_exit is not None:
+        batches = size_batches(recs, batch_size)
+    else:
+        batches = [recs[i : i + batch_size] for i in range(0, len(recs), batch_size)]
+    for batch in batches:
         images = list(pool.map(lambda r: load_images(r, modality), batch))
         llm_images = [ims[:1] for ims in images] if modality == "fused" else images
         texts = [
             processor.apply_chat_template(
-                prompts.messages(r["expr"], len(ims)), tokenize=False, add_generation_prompt=True, enable_thinking=False
+                prompts.messages(r["expr"], len(ims), modality == "trgb"),
+                tokenize=False,
+                add_generation_prompt=True,
+                enable_thinking=False,
             )
             for r, ims in zip(batch, llm_images)
         ]
@@ -87,6 +108,8 @@ def predict(model, processor, recs, modality, batch_size, max_new_tokens=128, fu
         ).to(model.device)
         if modality == "fused":
             fusion.tir = tir_inputs(processor, [ims[1] for ims in images])
+        if early_exit is not None:
+            early_exit.drop = image_span(inputs["input_ids"], model.config, 0 if modality == "trgb" else 1)
         out = model.generate(**inputs, max_new_tokens=max_new_tokens, do_sample=False)
         answers = processor.batch_decode(out[:, inputs["input_ids"].shape[1] :], skip_special_tokens=True)
         vis_tokens = (inputs["image_grid_thw"].prod(-1) // 4).view(len(batch), -1).sum(-1).tolist()
@@ -101,7 +124,8 @@ def predict(model, processor, recs, modality, batch_size, max_new_tokens=128, fu
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--model", default="Qwen/Qwen3.5-4B")
-    p.add_argument("--modality", choices=["rgb", "tir", "rgbt", "fused"], default="rgb")
+    p.add_argument("--modality", choices=["rgb", "tir", "rgbt", "trgb", "fused"], default="rgb")
+    p.add_argument("--early-exit", type=int, help="drop the TIR image tokens after this LLM layer")
     p.add_argument("--adapter", help="LoRA adapter directory saved by train.py")
     p.add_argument("--fusion", help="fusion.safetensors saved by train.py, for --modality fused")
     p.add_argument("--out", required=True)
@@ -125,16 +149,19 @@ def main():
         fusion.load(args.fusion)
         fusion.merge()
         attach(model, fusion)
+    early_exit = attach_early_exit(model, args.early_exit) if args.early_exit is not None else None
     model.eval()
     processor = load_processor(args.model, "left")
 
     torch.cuda.reset_peak_memory_stats()
     start = time.time()
-    rows = predict(model, processor, recs, args.modality, args.batch_size, fusion=fusion)
+    rows = predict(model, processor, recs, args.modality, args.batch_size, fusion=fusion, early_exit=early_exit)
     # Zero-shot models sometimes reason in prose before the box; let only those run long.
     retry = [i for i, r in enumerate(rows) if r["pred"] is None]
     if retry:
-        again = predict(model, processor, [recs[i] for i in retry], args.modality, args.batch_size, 1024, fusion)
+        again = predict(
+            model, processor, [recs[i] for i in retry], args.modality, args.batch_size, 1024, fusion, early_exit
+        )
         for i, r in zip(retry, again):
             rows[i] = r
     elapsed = time.time() - start
@@ -147,6 +174,7 @@ def main():
         "model": args.model,
         "adapter": args.adapter,
         "fusion": args.fusion,
+        "early_exit": args.early_exit,
         "modality": args.modality,
         "samples_per_s": round(len(rows) / elapsed, 2),
         "vis_tokens": round(sum(r["vis_tokens"] for r in rows) / len(rows), 1),
