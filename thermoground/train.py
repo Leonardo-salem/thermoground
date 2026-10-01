@@ -102,6 +102,8 @@ def main():
     p.add_argument("--out", required=True)
     p.add_argument("--epochs", type=int, default=2)
     p.add_argument("--lr", type=float, default=1e-4)
+    p.add_argument("--fusion-lr", type=float, help="lr of the fusion module (TIR LoRA, mlp, g); default --lr")
+    p.add_argument("--fusion-eps", type=float, default=1e-8, help="AdamW eps of the fusion module")
     p.add_argument("--warmup", type=float, default=0.03)
     p.add_argument("--batch-size", type=int, default=4)
     p.add_argument("--grad-accum", type=int, default=4)
@@ -138,7 +140,13 @@ def main():
     if args.modality == "fused":
         fusion = Fusion(model.get_base_model().model.visual)
         attach(model, fusion)
-    params = [p for m in (model, fusion) if m is not None for p in m.parameters() if p.requires_grad]
+    params = [p for p in model.parameters() if p.requires_grad]
+    groups = [{"params": params}]
+    if fusion is not None:
+        # Behind a zero gate most fusion gradients are below AdamW's default eps, which stalls them.
+        fusion_params = [p for p in fusion.parameters() if p.requires_grad]
+        groups.append({"params": fusion_params, "lr": args.fusion_lr or args.lr, "eps": args.fusion_eps})
+        params = params + fusion_params
     trainable = sum(p.numel() for p in params)
     processor = load_processor(args.model, "left")
 
@@ -152,7 +160,7 @@ def main():
     steps_per_epoch = len(grouped_batches(train, args.batch_size, random.Random())) // args.grad_accum
     total = args.epochs * steps_per_epoch
     stop = min(args.max_steps or total, total)
-    opt = torch.optim.AdamW(params, lr=args.lr, weight_decay=0.0)
+    opt = torch.optim.AdamW(groups, lr=args.lr, weight_decay=0.0)
     sched = get_cosine_schedule_with_warmup(opt, math.ceil(args.warmup * total), total)
     log(args.out, {
         "trainable_params": trainable,
