@@ -189,3 +189,8 @@ notes: a known failure mode of zero-initialised gates trained with Adam; the ini
 config: runs/s3_fused_pilot2.sh (LLM LoRA lr 1e-5 from S1 rgb; fusion lr 1e-4, AdamW eps 1e-16); stopped after the step-400 checkpoint
 result: val Acc@0.5 at step 200: 81.89 (S1 rgb start 82.19; 22 gained, 28 lost: no change). Mean |g| 0.00097 (step 200) -> 0.00136 (step 400), max 0.0084; TIR LoRA |B| 1.2e-3 -> 1.7e-3; mlp weight std unchanged (0.0083 / 0.0116). Loss 0.35-0.37.
 decision: the lower LLM lr removed the 4-point drop of v1. The fusion learns about 3x faster than in v1 but g grows roughly linearly and would end near 0.01, while the correction only matters at |g * delta| around 0.01 against |v_rgb| about 0.1. Pilot v3: fusion lr 1e-3 (new modules; g still starts at zero), everything else as v2.
+
+## 2026-10-01 05:30  s3 pilot v3: fusion lr 1e-3 is unstable
+config: runs/s3_fused_pilot3.sh (as v2 but fusion lr 1e-3 for TIR LoRA, mlp and g); stopped at step 200
+result: loss 0.36 until warmup ended (step 100), then 0.46 (110) -> 0.85 (120) and stuck at 0.79-0.82 through step 200. At step 200: mean |g| 0.0088 (max 0.065), TIR LoRA |B| 8.4e-3, mlp weight std 0.0083 -> 0.0147 and 0.0115 -> 0.0178.
+decision: Adam moves each weight by about lr per step regardless of gradient size; the mlp weights are ~0.01, so lr 1e-3 changes them ~10% per step and the fusion corrupts the RGB tokens once g opens. Only g (from 0 to ~0.1) needs the large lr. New option --gate-lr; pilot v4: TIR LoRA and mlp 1e-4, g 1e-3, eps 1e-16, LLM 1e-5. Smoke: loss 0.35 -> 0.31 -> 0.27, mean |g| 0.0085 after 30 steps (v2: 0.0009), mlp std unchanged.
