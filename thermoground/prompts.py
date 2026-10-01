@@ -2,6 +2,9 @@ import re
 
 MIN_PIXELS = 65536
 MAX_PIXELS = 1_000_000
+# A few annotations are run-on generated text (up to ~9,400 characters; median 80, p99 ~200);
+# one of them in a training batch ran a 48 GB GPU out of memory. The referring part comes first.
+MAX_EXPR_CHARS = 600
 
 RGB = 'Locate the object described by: "{expr}". Reply with only the bounding box as JSON.'
 RGBT = (
@@ -12,7 +15,7 @@ RGBT = (
 
 
 def messages(expr, n_images):
-    text = (RGB if n_images == 1 else RGBT).format(expr=expr)
+    text = (RGB if n_images == 1 else RGBT).format(expr=expr[:MAX_EXPR_CHARS])
     return [{"role": "user", "content": [{"type": "image"}] * n_images + [{"type": "text", "text": text}]}]
 
 
