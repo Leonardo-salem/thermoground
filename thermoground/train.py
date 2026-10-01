@@ -107,6 +107,7 @@ def main():
     p.add_argument("--gate-lr", type=float, help="lr of the fusion gate g; default --fusion-lr")
     p.add_argument("--fusion-zero", choices=["gate", "out"], default="gate", help="what starts at zero in the fusion")
     p.add_argument("--fusion-norm", action="store_true", help="LayerNorm on the fusion mlp input")
+    p.add_argument("--fusion-mode", choices=["mlp", "add"], default="mlp", help="add: z = v_rgb + g * v_tir")
     p.add_argument("--warmup", type=float, default=0.03)
     p.add_argument("--batch-size", type=int, default=4)
     p.add_argument("--grad-accum", type=int, default=4)
@@ -141,7 +142,9 @@ def main():
         )
     fusion = None
     if args.modality == "fused":
-        fusion = Fusion(model.get_base_model().model.visual, zero=args.fusion_zero, norm=args.fusion_norm)
+        fusion = Fusion(
+            model.get_base_model().model.visual, zero=args.fusion_zero, norm=args.fusion_norm, mode=args.fusion_mode
+        )
         attach(model, fusion)
     params = [p for p in model.parameters() if p.requires_grad]
     groups = [{"params": params}]

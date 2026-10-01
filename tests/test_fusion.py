@@ -14,8 +14,10 @@ S1_RGB = os.path.join(os.path.dirname(__file__), "..", "runs", "s1_rgb", "step-3
 @pytest.mark.skipif(
     not torch.cuda.is_available() or not os.path.isdir(S1_RGB), reason="needs a GPU and the S1 rgb adapter"
 )
-@pytest.mark.parametrize("zero,norm", [("gate", False), ("out", False), ("out", True)])
-def test_fusion_at_init_matches_s1_rgb(tmp_path, zero, norm):
+@pytest.mark.parametrize(
+    "zero,norm,mode", [("gate", False, "mlp"), ("out", False, "mlp"), ("out", True, "mlp"), ("gate", False, "add")]
+)
+def test_fusion_at_init_matches_s1_rgb(tmp_path, zero, norm, mode):
     from peft import PeftModel
     from transformers import AutoModelForImageTextToText
 
@@ -34,21 +36,22 @@ def test_fusion_at_init_matches_s1_rgb(tmp_path, zero, norm):
 
     with torch.no_grad():
         ref = model(**batch).logits
-        fusion = Fusion(model.get_base_model().model.visual, zero=zero, norm=norm)
+        fusion = Fusion(model.get_base_model().model.visual, zero=zero, norm=norm, mode=mode)
         attach(model, fusion)
         fusion.tir = tir_inputs(proc, [i[1] for i in ims])
         assert torch.equal(model(**batch).logits, ref)
         fusion.g.fill_(0.1)
-        torch.nn.init.normal_(fusion.mlp[2].weight, std=0.01)
+        if mode == "mlp":
+            torch.nn.init.normal_(fusion.mlp[2].weight, std=0.01)
         assert not torch.equal(model(**batch).logits, ref)
 
     trainable = {n for n, p in fusion.named_parameters() if p.requires_grad}
-    assert "g" in trainable and any(n.startswith("mlp.") for n in trainable)
+    assert "g" in trainable and (mode == "add" or any(n.startswith("mlp.") for n in trainable))
     assert any("lora_" in n for n in trainable)
     assert not any(n.startswith("tir_visual.") and "lora_" not in n for n in trainable)
 
     fusion.save(tmp_path / "fusion.safetensors")
-    other = Fusion(model.get_base_model().model.visual, zero=zero, norm=norm)
+    other = Fusion(model.get_base_model().model.visual, zero=zero, norm=norm, mode=mode)
     other.load(tmp_path / "fusion.safetensors")
     for k, v in fusion.trainable_state().items():
         assert torch.equal(other.state_dict()[k], v), k
