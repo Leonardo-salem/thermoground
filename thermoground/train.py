@@ -16,7 +16,7 @@ from transformers import AutoModelForImageTextToText, get_cosine_schedule_with_w
 
 from thermoground import data, prompts
 from thermoground.eval import load_images, load_processor, metrics, predict, tir_inputs
-from thermoground.fusion import Fusion, attach
+from thermoground.fusion import Fusion, attach, attach_early_exit, image_span
 
 # Every linear projection in the LLM blocks: Gated DeltaNet, full attention and MLP. Vision tower untouched.
 LLM_LINEARS = (
@@ -37,7 +37,10 @@ def collate(batch, processor, modality):
         w, h = ims[0].size
         answer = json.dumps({"bbox_2d": prompts.to_model(r["box"], w, h)}) + "<|im_end|>"
         prompt = processor.apply_chat_template(
-            prompts.messages(r["expr"], len(ims)), tokenize=False, add_generation_prompt=True, enable_thinking=False
+            prompts.messages(r["expr"], len(ims), modality == "trgb"),
+            tokenize=False,
+            add_generation_prompt=True,
+            enable_thinking=False,
         )
         texts.append(prompt + answer)
         images += ims
@@ -74,11 +77,11 @@ def grouped_batches(recs, batch_size, rng):
     return batches
 
 
-def evaluate(model, fusion, processor, val, modality, out, step, epoch):
+def evaluate(model, fusion, processor, val, modality, out, step, epoch, early_exit=None):
     model.eval()
     start = time.time()
     with torch.autocast("cuda", dtype=torch.bfloat16), disable_input_dtype_casting(model), disable_input_dtype_casting(fusion, active=fusion is not None):
-        rows = predict(model, processor, val, modality, 16, fusion=fusion)
+        rows = predict(model, processor, val, modality, 16, fusion=fusion, early_exit=early_exit)
     model.train()
     with open(os.path.join(out, f"val-step{step}.jsonl"), "w") as f:
         for r in rows:
@@ -97,7 +100,8 @@ def log(out, entry):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--model", default="Qwen/Qwen3.5-4B")
-    p.add_argument("--modality", choices=["rgb", "tir", "rgbt", "fused"], default="rgb")
+    p.add_argument("--modality", choices=["rgb", "tir", "rgbt", "trgb", "fused"], default="rgb")
+    p.add_argument("--early-exit", type=int, help="drop the TIR image tokens after this LLM layer")
     p.add_argument("--init-adapter", help="start the LLM LoRA from this adapter (S3 starts from S1 rgb)")
     p.add_argument("--out", required=True)
     p.add_argument("--epochs", type=int, default=2)
@@ -146,6 +150,7 @@ def main():
             model.get_base_model().model.visual, zero=args.fusion_zero, norm=args.fusion_norm, mode=args.fusion_mode
         )
         attach(model, fusion)
+    early_exit = attach_early_exit(model, args.early_exit) if args.early_exit is not None else None
     params = [p for p in model.parameters() if p.requires_grad]
     groups = [{"params": params}]
     if fusion is not None:
@@ -194,6 +199,8 @@ def main():
             batch = batch.to("cuda")
             if fusion is not None:
                 fusion.tir = (batch.pop("tir_pixel_values"), batch.pop("tir_grid_thw"))
+            if early_exit is not None:
+                early_exit.drop = image_span(batch["input_ids"], model.config, 0 if args.modality == "trgb" else 1)
             # LoRA weights stay fp32 for the optimizer; without this PEFT runs every adapter in fp32 (14% slower).
             with torch.autocast("cuda", dtype=torch.bfloat16), disable_input_dtype_casting(model), disable_input_dtype_casting(fusion, active=fusion is not None):
                 loss = answer_loss(model, batch) / args.grad_accum
@@ -228,7 +235,7 @@ def main():
             spacing = args.eval_every if step <= steps_per_epoch else args.eval_every_late
             evaluate_now = step % spacing == 0 or step == stop
             if evaluate_now:
-                evaluate(model, fusion, processor, val, args.modality, args.out, step, epoch)
+                evaluate(model, fusion, processor, val, args.modality, args.out, step, epoch, early_exit)
             if save or evaluate_now:
                 t0 = time.time()  # keep checkpoint and eval time out of s_per_step
             if step == stop:
