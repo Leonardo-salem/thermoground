@@ -13,6 +13,9 @@ TIR_LINEARS = r".*(attn\.(qkv|proj)|mlp\.linear_fc[12]|merger\.linear_fc[12])"
 class Fusion(nn.Module):
     """z = v_rgb + g * mlp([v_rgb ; v_tir]) on the merged visual tokens, zero at init.
 
+    mode="add": z = v_rgb + g * v_tir with g starting at zero (no mlp); the gate's gradient is the
+    thermal token itself rather than the output of an untrained mlp.
+
     zero="gate": g starts at zero (the plan's design). zero="out": the mlp's output layer starts at
     zero and g at one; the fused model is identical at init, but the output layer gets a usable
     gradient from the first step instead of one scaled by g.
@@ -20,7 +23,7 @@ class Fusion(nn.Module):
     so the two token grids line up. The RGB tower is untouched.
     """
 
-    def __init__(self, visual, r=48, dropout=0.05, zero="gate", norm=False):
+    def __init__(self, visual, r=48, dropout=0.05, zero="gate", norm=False, mode="mlp"):
         super().__init__()
         h = visual.config.out_hidden_size
         self.tir_visual = copy.deepcopy(visual).requires_grad_(False)
@@ -30,10 +33,13 @@ class Fusion(nn.Module):
         for name, p in self.tir_visual.named_parameters():
             if "lora_" in name:
                 p.data = p.data.float()  # fp32 master weights, like the LLM adapters
+        self.g = nn.Parameter(torch.zeros(h, device=visual.device))
+        self.mode = mode
+        if mode == "add":
+            return
         # The merged tokens are ~0.1 in magnitude; normalising the mlp input gives its layers O(1) activations.
         self.norm = nn.LayerNorm(2 * h).to(visual.device) if norm else nn.Identity()
         self.mlp = nn.Sequential(nn.Linear(2 * h, h), nn.GELU(), nn.Linear(h, h)).to(visual.device)
-        self.g = nn.Parameter(torch.zeros(h, device=visual.device))
         if zero == "out":
             nn.init.zeros_(self.mlp[2].weight)
             nn.init.zeros_(self.mlp[2].bias)
@@ -46,7 +52,10 @@ class Fusion(nn.Module):
         v_tir = self.tir_visual(
             pixel_values.to(v_rgb.device, self.tir_visual.dtype), grid_thw=tir_grid.to(v_rgb.device), return_dict=True
         ).pooler_output
-        d = self.mlp(self.norm(torch.cat([v_rgb, v_tir.to(v_rgb.dtype)], -1).to(self.g.dtype)))
+        if self.mode == "add":
+            d = v_tir.to(self.g.dtype)
+        else:
+            d = self.mlp(self.norm(torch.cat([v_rgb, v_tir.to(v_rgb.dtype)], -1).to(self.g.dtype)))
         return v_rgb + (self.g * d).to(v_rgb.dtype)
 
     def trainable_state(self):
