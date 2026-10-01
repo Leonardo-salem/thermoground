@@ -16,3 +16,10 @@ LoRA freezes the base weights W and learns a low-rank update W + (alpha/r) * B A
 - LoRA paper: https://arxiv.org/abs/2106.09685
 - PEFT LoRA layers and dtype handling: https://github.com/huggingface/peft/blob/main/src/peft/tuners/lora/layer.py
 - "LoRA Without Regret" (lr, rank, which layers): https://thinkingmachines.ai/blog/lora/
+
+## Fusion (thermoground/fusion.py)
+The vision tower turns each 32x32 image area into one 2560-d token in the LLM's embedding space. S3 runs the TIR image through a copy of that tower with its own LoRA, then edits each RGB token with a correction computed from the RGB and TIR tokens at the same grid position: z = v_rgb + g * mlp([v_rgb ; v_tir]). g starts at zero, so training begins exactly at the S1 rgb model and only opens the thermal path where it lowers the loss; the LLM sees as many tokens as with RGB alone. The wrapper replaces Qwen3_5Model.get_image_features, the function that produces the tokens scattered into the image placeholders.
+- Qwen3.5 image path: https://github.com/huggingface/transformers/blob/main/src/transformers/models/qwen3_5/modeling_qwen3_5.py (get_image_features, forward)
+- Zero-initialised gating of a new input into a pretrained model: Flamingo https://arxiv.org/abs/2204.14198, ControlNet https://arxiv.org/abs/2302.05543
+- Asymmetric RGB/TIR LoRA ranks: RGBT-GroundBench https://arxiv.org/abs/2512.24561
+

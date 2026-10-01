@@ -9,13 +9,14 @@ from functools import partial
 os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
 
 import torch
-from peft import LoraConfig, get_peft_model
+from peft import LoraConfig, PeftModel, get_peft_model
 from peft.helpers import disable_input_dtype_casting
 from torch.utils.data import DataLoader
 from transformers import AutoModelForImageTextToText, get_cosine_schedule_with_warmup, set_seed
 
 from thermoground import data, prompts
-from thermoground.eval import load_images, load_processor, metrics, predict
+from thermoground.eval import load_images, load_processor, metrics, predict, tir_inputs
+from thermoground.fusion import Fusion, attach
 
 # Every linear projection in the LLM blocks: Gated DeltaNet, full attention and MLP. Vision tower untouched.
 LLM_LINEARS = (
@@ -27,9 +28,12 @@ LLM_LINEARS = (
 
 
 def collate(batch, processor, modality):
-    texts, images, answers = [], [], []
+    texts, images, tirs, answers = [], [], [], []
     for r in batch:
         ims = load_images(r, modality)
+        if modality == "fused":
+            ims, tir = ims[:1], ims[1]
+            tirs.append(tir)
         w, h = ims[0].size
         answer = json.dumps({"bbox_2d": prompts.to_model(r["box"], w, h)}) + "<|im_end|>"
         prompt = processor.apply_chat_template(
@@ -39,6 +43,8 @@ def collate(batch, processor, modality):
         images += ims
         answers.append(answer)
     inputs = processor(text=texts, images=images, padding=True, return_tensors="pt")
+    if tirs:
+        inputs["tir_pixel_values"], inputs["tir_grid_thw"] = tir_inputs(processor, tirs)
     # Left padding puts every answer at the end of its row, so logits are only needed for the last
     # few positions (see answer_loss); loss only on the answer tokens.
     labels = torch.full_like(inputs["input_ids"], -100)
@@ -68,11 +74,11 @@ def grouped_batches(recs, batch_size, rng):
     return batches
 
 
-def evaluate(model, processor, val, modality, out, step, epoch):
+def evaluate(model, fusion, processor, val, modality, out, step, epoch):
     model.eval()
     start = time.time()
-    with torch.autocast("cuda", dtype=torch.bfloat16), disable_input_dtype_casting(model):
-        rows = predict(model, processor, val, modality, 16)
+    with torch.autocast("cuda", dtype=torch.bfloat16), disable_input_dtype_casting(model), disable_input_dtype_casting(fusion, active=fusion is not None):
+        rows = predict(model, processor, val, modality, 16, fusion=fusion)
     model.train()
     with open(os.path.join(out, f"val-step{step}.jsonl"), "w") as f:
         for r in rows:
@@ -91,7 +97,8 @@ def log(out, entry):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--model", default="Qwen/Qwen3.5-4B")
-    p.add_argument("--modality", choices=["rgb", "tir", "rgbt"], default="rgb")
+    p.add_argument("--modality", choices=["rgb", "tir", "rgbt", "fused"], default="rgb")
+    p.add_argument("--init-adapter", help="start the LLM LoRA from this adapter (S3 starts from S1 rgb)")
     p.add_argument("--out", required=True)
     p.add_argument("--epochs", type=int, default=2)
     p.add_argument("--lr", type=float, default=1e-4)
@@ -103,7 +110,9 @@ def main():
     p.add_argument("--lora-dropout", type=float, default=0.05)
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--no-grad-ckpt", action="store_true", help="faster when memory allows (batch 2 fits on 48 GB)")
-    p.add_argument("--eval-every", type=int, default=200, help="also the checkpoint interval; eval spacing doubles after epoch 1")
+    p.add_argument("--save-every", type=int, default=200)
+    p.add_argument("--eval-every", type=int, default=200, help="val eval interval in epoch 1")
+    p.add_argument("--eval-every-late", type=int, default=400, help="val eval interval after epoch 1")
     p.add_argument("--max-steps", type=int, default=0, help="stop early; the lr schedule still spans all epochs")
     p.add_argument("--limit", type=int, default=0, help="random train subset, for smoke tests")
     p.add_argument("--eval-limit", type=int, default=0, help="random val subset, for smoke tests")
@@ -117,12 +126,20 @@ def main():
     if not args.no_grad_ckpt:
         model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
     model.enable_input_require_grads()
-    set_seed(args.seed)  # LoRA init draws from the RNG
-    model = get_peft_model(
-        model,
-        LoraConfig(r=args.lora_r, lora_alpha=args.lora_alpha, lora_dropout=args.lora_dropout, target_modules=LLM_LINEARS),
-    )
-    trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
+    set_seed(args.seed)  # LoRA, fusion MLP and dropout draw from the RNG
+    if args.init_adapter:
+        model = PeftModel.from_pretrained(model, args.init_adapter, is_trainable=True)
+    else:
+        model = get_peft_model(
+            model,
+            LoraConfig(r=args.lora_r, lora_alpha=args.lora_alpha, lora_dropout=args.lora_dropout, target_modules=LLM_LINEARS),
+        )
+    fusion = None
+    if args.modality == "fused":
+        fusion = Fusion(model.get_base_model().model.visual)
+        attach(model, fusion)
+    params = [p for m in (model, fusion) if m is not None for p in m.parameters() if p.requires_grad]
+    trainable = sum(p.numel() for p in params)
     processor = load_processor(args.model, "left")
 
     train = [r for ds in data.DATASETS for r in data.load(ds, "train")]
@@ -135,7 +152,6 @@ def main():
     steps_per_epoch = len(grouped_batches(train, args.batch_size, random.Random())) // args.grad_accum
     total = args.epochs * steps_per_epoch
     stop = min(args.max_steps or total, total)
-    params = [p for p in model.parameters() if p.requires_grad]
     opt = torch.optim.AdamW(params, lr=args.lr, weight_decay=0.0)
     sched = get_cosine_schedule_with_warmup(opt, math.ceil(args.warmup * total), total)
     log(args.out, {
@@ -158,9 +174,12 @@ def main():
             num_workers=6,
         )
         for batch in loader:
+            batch = batch.to("cuda")
+            if fusion is not None:
+                fusion.tir = (batch.pop("tir_pixel_values"), batch.pop("tir_grid_thw"))
             # LoRA weights stay fp32 for the optimizer; without this PEFT runs every adapter in fp32 (14% slower).
-            with torch.autocast("cuda", dtype=torch.bfloat16), disable_input_dtype_casting(model):
-                loss = answer_loss(model, batch.to("cuda")) / args.grad_accum
+            with torch.autocast("cuda", dtype=torch.bfloat16), disable_input_dtype_casting(model), disable_input_dtype_casting(fusion, active=fusion is not None):
+                loss = answer_loss(model, batch) / args.grad_accum
             loss.backward()
             loss_sum += loss.item()
             micro += 1
@@ -184,11 +203,16 @@ def main():
                     "peak_mem_gb": round(torch.cuda.max_memory_allocated() / 2**30, 2),
                 })
                 loss_sum, n_log, t0 = 0.0, 0, time.time()
-            if step % args.eval_every == 0 or step == stop:
+            save = step % args.save_every == 0 or step == stop
+            if save:
                 model.save_pretrained(os.path.join(args.out, f"step-{step}"))
-                spacing = args.eval_every if step <= steps_per_epoch else 2 * args.eval_every
-                if step % spacing == 0 or step == stop:
-                    evaluate(model, processor, val, args.modality, args.out, step, epoch)
+                if fusion is not None:
+                    fusion.save(os.path.join(args.out, f"step-{step}", "fusion.safetensors"))
+            spacing = args.eval_every if step <= steps_per_epoch else args.eval_every_late
+            evaluate_now = step % spacing == 0 or step == stop
+            if evaluate_now:
+                evaluate(model, fusion, processor, val, args.modality, args.out, step, epoch)
+            if save or evaluate_now:
                 t0 = time.time()  # keep checkpoint and eval time out of s_per_step
             if step == stop:
                 break
