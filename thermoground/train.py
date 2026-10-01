@@ -105,6 +105,7 @@ def main():
     p.add_argument("--fusion-lr", type=float, help="lr of the fusion module (TIR LoRA, mlp, g); default --lr")
     p.add_argument("--fusion-eps", type=float, default=1e-8, help="AdamW eps of the fusion module")
     p.add_argument("--gate-lr", type=float, help="lr of the fusion gate g; default --fusion-lr")
+    p.add_argument("--fusion-zero", choices=["gate", "out"], default="gate", help="what starts at zero in the fusion")
     p.add_argument("--warmup", type=float, default=0.03)
     p.add_argument("--batch-size", type=int, default=4)
     p.add_argument("--grad-accum", type=int, default=4)
@@ -139,7 +140,7 @@ def main():
         )
     fusion = None
     if args.modality == "fused":
-        fusion = Fusion(model.get_base_model().model.visual)
+        fusion = Fusion(model.get_base_model().model.visual, zero=args.fusion_zero)
         attach(model, fusion)
     params = [p for p in model.parameters() if p.requires_grad]
     groups = [{"params": params}]
