@@ -1,7 +1,7 @@
 # Status
 
-- Stage: S3 next. S2 done: gate passed (84.65 overall vs S1 rgb 81.94; weak light 82.71 vs 79.07).
-- Best val Acc@0.5 (merged, bf16): S2 84.65 (FLIR 85.69 / M3FD 83.93 / MFAD 84.24), 1,516 tokens, 2.68 samples/s; S1 rgb 81.94 (758 tokens, 4.28 samples/s); S1 tir 76.23.
-- Open: none after the S2 PR merges; tags s0, s1-rgb, s1-tir, s2.
-- Next: S3 gated token fusion (fusion.py, test that init equals S1 rgb, smoke, pilot, full run with val every 400 steps), then the two ablations on a 1-epoch schedule.
+- Stage: S3. The gated thermal residual (runs/s3_fused.sh) finished below RGB alone and failed the gate; next design is the thermal early-exit prefix (code merged, PR #41).
+- Best val Acc@0.5 (merged, bf16): S2 84.65 (1,516 tokens, 2.68 samples/s); S1 rgb 81.94; S3 residual 81.15 (758 tokens, 3.64 samples/s); S1 tir 76.23.
+- Open: feat/resume (issue #37; needs a kill-and-resume check before merging). Issue #23 (S3) stays open until an S3 design passes the gate.
+- Next: S2 drop-thermal-after-layer-k diagnostic (runs/s2_early_exit.sh, k = 4/8/16/24), resume check, then the thermal-first early-exit pilot (k = 8, ~800 steps).
 - Blocking: nothing.
