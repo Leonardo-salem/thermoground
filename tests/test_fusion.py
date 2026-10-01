@@ -14,7 +14,8 @@ S1_RGB = os.path.join(os.path.dirname(__file__), "..", "runs", "s1_rgb", "step-3
 @pytest.mark.skipif(
     not torch.cuda.is_available() or not os.path.isdir(S1_RGB), reason="needs a GPU and the S1 rgb adapter"
 )
-def test_fusion_at_init_matches_s1_rgb(tmp_path):
+@pytest.mark.parametrize("zero", ["gate", "out"])
+def test_fusion_at_init_matches_s1_rgb(tmp_path, zero):
     from peft import PeftModel
     from transformers import AutoModelForImageTextToText
 
@@ -33,11 +34,12 @@ def test_fusion_at_init_matches_s1_rgb(tmp_path):
 
     with torch.no_grad():
         ref = model(**batch).logits
-        fusion = Fusion(model.get_base_model().model.visual)
+        fusion = Fusion(model.get_base_model().model.visual, zero=zero)
         attach(model, fusion)
         fusion.tir = tir_inputs(proc, [i[1] for i in ims])
         assert torch.equal(model(**batch).logits, ref)
         fusion.g.fill_(0.1)
+        torch.nn.init.normal_(fusion.mlp[2].weight, std=0.01)
         assert not torch.equal(model(**batch).logits, ref)
 
     trainable = {n for n, p in fusion.named_parameters() if p.requires_grad}
@@ -46,7 +48,7 @@ def test_fusion_at_init_matches_s1_rgb(tmp_path):
     assert not any(n.startswith("tir_visual.") and "lora_" not in n for n in trainable)
 
     fusion.save(tmp_path / "fusion.safetensors")
-    other = Fusion(model.get_base_model().model.visual)
+    other = Fusion(model.get_base_model().model.visual, zero=zero)
     other.load(tmp_path / "fusion.safetensors")
     for k, v in fusion.trainable_state().items():
         assert torch.equal(other.state_dict()[k], v), k

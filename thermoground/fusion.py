@@ -11,13 +11,16 @@ TIR_LINEARS = r".*(attn\.(qkv|proj)|mlp\.linear_fc[12]|merger\.linear_fc[12])"
 
 
 class Fusion(nn.Module):
-    """z = v_rgb + g * mlp([v_rgb ; v_tir]) on the merged visual tokens; g starts at zero.
+    """z = v_rgb + g * mlp([v_rgb ; v_tir]) on the merged visual tokens, zero at init.
 
+    zero="gate": g starts at zero (the plan's design). zero="out": the mlp's output layer starts at
+    zero and g at one; the fused model is identical at init, but the output layer gets a usable
+    gradient from the first step instead of one scaled by g.
     TIR goes through its own copy of the vision tower with LoRA, with the same preprocessing as RGB,
     so the two token grids line up. The RGB tower is untouched.
     """
 
-    def __init__(self, visual, r=48, dropout=0.05):
+    def __init__(self, visual, r=48, dropout=0.05, zero="gate"):
         super().__init__()
         h = visual.config.out_hidden_size
         self.tir_visual = copy.deepcopy(visual).requires_grad_(False)
@@ -29,6 +32,10 @@ class Fusion(nn.Module):
                 p.data = p.data.float()  # fp32 master weights, like the LLM adapters
         self.mlp = nn.Sequential(nn.Linear(2 * h, h), nn.GELU(), nn.Linear(h, h)).to(visual.device)
         self.g = nn.Parameter(torch.zeros(h, device=visual.device))
+        if zero == "out":
+            nn.init.zeros_(self.mlp[2].weight)
+            nn.init.zeros_(self.mlp[2].bias)
+            nn.init.ones_(self.g)
         self.tir = None  # (pixel_values, image_grid_thw) of the TIR images in the current batch
 
     def forward(self, v_rgb, grid):
