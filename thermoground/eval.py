@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 import torch
 from peft import PeftModel
 from PIL import Image
+from safetensors import safe_open
 from transformers import AutoModelForImageTextToText, AutoProcessor
 
 from thermoground import data, prompts
@@ -117,7 +118,10 @@ def main():
         model = PeftModel.from_pretrained(model, args.adapter).merge_and_unload()
     fusion = None
     if args.modality == "fused":
-        fusion = Fusion(model.model.visual)
+        with safe_open(args.fusion, "pt") as f:
+            keys = list(f.keys())
+        mode = "mlp" if any(k.startswith("mlp.") for k in keys) else "add"
+        fusion = Fusion(model.model.visual, norm=any(k.startswith("norm.") for k in keys), mode=mode)
         fusion.load(args.fusion)
         fusion.merge()
         attach(model, fusion)
