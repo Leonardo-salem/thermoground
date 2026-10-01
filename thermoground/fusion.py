@@ -20,7 +20,7 @@ class Fusion(nn.Module):
     so the two token grids line up. The RGB tower is untouched.
     """
 
-    def __init__(self, visual, r=48, dropout=0.05, zero="gate"):
+    def __init__(self, visual, r=48, dropout=0.05, zero="gate", norm=False):
         super().__init__()
         h = visual.config.out_hidden_size
         self.tir_visual = copy.deepcopy(visual).requires_grad_(False)
@@ -30,6 +30,8 @@ class Fusion(nn.Module):
         for name, p in self.tir_visual.named_parameters():
             if "lora_" in name:
                 p.data = p.data.float()  # fp32 master weights, like the LLM adapters
+        # The merged tokens are ~0.1 in magnitude; normalising the mlp input gives its layers O(1) activations.
+        self.norm = nn.LayerNorm(2 * h).to(visual.device) if norm else nn.Identity()
         self.mlp = nn.Sequential(nn.Linear(2 * h, h), nn.GELU(), nn.Linear(h, h)).to(visual.device)
         self.g = nn.Parameter(torch.zeros(h, device=visual.device))
         if zero == "out":
@@ -44,7 +46,7 @@ class Fusion(nn.Module):
         v_tir = self.tir_visual(
             pixel_values.to(v_rgb.device, self.tir_visual.dtype), grid_thw=tir_grid.to(v_rgb.device), return_dict=True
         ).pooler_output
-        d = self.mlp(torch.cat([v_rgb, v_tir.to(v_rgb.dtype)], -1).to(self.g.dtype))
+        d = self.mlp(self.norm(torch.cat([v_rgb, v_tir.to(v_rgb.dtype)], -1).to(self.g.dtype)))
         return v_rgb + (self.g * d).to(v_rgb.dtype)
 
     def trainable_state(self):
