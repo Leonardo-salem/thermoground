@@ -104,6 +104,7 @@ def main():
     p.add_argument("--lr", type=float, default=1e-4)
     p.add_argument("--fusion-lr", type=float, help="lr of the fusion module (TIR LoRA, mlp, g); default --lr")
     p.add_argument("--fusion-eps", type=float, default=1e-8, help="AdamW eps of the fusion module")
+    p.add_argument("--gate-lr", type=float, help="lr of the fusion gate g; default --fusion-lr")
     p.add_argument("--warmup", type=float, default=0.03)
     p.add_argument("--batch-size", type=int, default=4)
     p.add_argument("--grad-accum", type=int, default=4)
@@ -144,9 +145,12 @@ def main():
     groups = [{"params": params}]
     if fusion is not None:
         # Behind a zero gate most fusion gradients are below AdamW's default eps, which stalls them.
-        fusion_params = [p for p in fusion.parameters() if p.requires_grad]
-        groups.append({"params": fusion_params, "lr": args.fusion_lr or args.lr, "eps": args.fusion_eps})
-        params = params + fusion_params
+        fusion_params = [p for p in fusion.parameters() if p.requires_grad and p is not fusion.g]
+        fusion_lr = args.fusion_lr or args.lr
+        groups.append({"params": fusion_params, "lr": fusion_lr, "eps": args.fusion_eps})
+        # g starts at zero and has to grow to ~0.1; the mlp's weights are ~0.01, so they need a much smaller lr.
+        groups.append({"params": [fusion.g], "lr": args.gate_lr or fusion_lr, "eps": args.fusion_eps})
+        params = params + fusion_params + [fusion.g]
     trainable = sum(p.numel() for p in params)
     processor = load_processor(args.model, "left")
 
