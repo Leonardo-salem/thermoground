@@ -230,7 +230,7 @@ def main():
         log(args.out, {"resumed_at_step": step})
         spacing = args.eval_every if step <= steps_per_epoch else args.eval_every_late
         if (step % spacing == 0 or step == stop) and step not in logged_val_steps(args.out):
-            evaluate(model, fusion, processor, val, args.modality, args.out, step, step / steps_per_epoch)
+            evaluate(model, fusion, processor, val, args.modality, args.out, step, step / steps_per_epoch, early_exit)
     torch.cuda.reset_peak_memory_stats()
     while step < stop:
         batches = grouped_batches(train, args.batch_size, rng)
