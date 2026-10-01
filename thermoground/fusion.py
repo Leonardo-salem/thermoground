@@ -116,6 +116,8 @@ def attach_early_exit(model, k):
 
     base = model.get_base_model() if hasattr(model, "get_base_model") else model
     text = base.model.language_model
+    # generate() reads the cached length from the first attention layer, so that layer must keep the full sequence.
+    assert k > text.config.layer_types.index("full_attention"), k
     state = SimpleNamespace(k=k, drop=None, keep=None, prompt_len=0)
 
     def forward(input_ids=None, attention_mask=None, position_ids=None, past_key_values=None, inputs_embeds=None,
@@ -130,7 +132,9 @@ def attach_early_exit(model, k):
             position_ids = (torch.arange(n, device=inputs_embeds.device) + past).view(1, 1, -1).expand(4, b, -1)
         elif position_ids.ndim == 2:
             position_ids = position_ids[None].expand(4, -1, -1)
-        text_pos, position_ids = position_ids[0], position_ids[1:]
+        text_pos = None
+        if position_ids.shape[0] == 4:  # generate() passes text positions first; a plain forward only the 3 mrope rows
+            text_pos, position_ids = position_ids[0], position_ids[1:]
         valid = attention_mask.bool() if attention_mask is not None else torch.ones(b, n, dtype=torch.bool,
                                                                                   device=inputs_embeds.device)
         if state.drop is not None and n == state.drop.shape[1]:  # prefill or training forward
@@ -147,7 +151,8 @@ def attach_early_exit(model, k):
                 if n == state.prompt_len:
                     keep = state.keep
                     h, cos, sin = (t[keep].view(b, -1, t.shape[-1]) for t in (h, cos, sin))
-                    text_pos = text_pos[keep].view(b, -1)
+                    if text_pos is not None:
+                        text_pos = text_pos[keep].view(b, -1)
                 m = h.shape[1]
                 full_attn, linear = _mask(short, m), (short[:, -m:] if m > 1 else None)
             is_full = text.config.layer_types[i] == "full_attention"

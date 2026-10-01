@@ -88,31 +88,22 @@ def test_early_exit():
         state = attach_early_exit(model, model.config.text_config.num_hidden_layers)
         state.drop = span
         same = model(**batch).logits.float()
-        assert (same - ref).abs().max() < 0.05 * ref.abs().max()  # bf16, different mask kernels
+        valid = batch["attention_mask"].bool()  # padded positions differ and are never read
+        assert torch.equal(same[valid], ref[valid])
 
-        # with a real drop, one forward over prompt + 4 answer tokens equals prefill + cached decode
+        # with a real drop, generate's prefill + cached decode equals one forward over prompt + 4 generated tokens
         state.k = 8
         state.drop = span
-        full = model(**batch).logits[:, -5:].float()
-        n = batch["input_ids"].shape[1]
-        prefill = {k: v for k, v in batch.items()}
-        prefill["input_ids"], prefill["attention_mask"] = batch["input_ids"][:, : n - 4], batch["attention_mask"][:, : n - 4]
-        prefill["mm_token_type_ids"] = batch["mm_token_type_ids"][:, : n - 4]
-        state.drop = span[:, : n - 4]
-        out = model(**prefill, use_cache=True)
-        steps = [out.logits[:, -1]]
-        cache = out.past_key_values
-        for t in range(4):
-            pos = n - 4 + t
-            out = model(
-                input_ids=batch["input_ids"][:, pos : pos + 1],
-                attention_mask=batch["attention_mask"][:, : pos + 1],
-                past_key_values=cache,
-                use_cache=True,
-                cache_position=torch.tensor([pos], device="cuda"),
-            )
-            steps.append(out.logits[:, -1])
-            cache = out.past_key_values
-        cached = torch.stack(steps, 1).float()
+        gen = model.generate(**batch, max_new_tokens=5, do_sample=False, output_logits=True, return_dict_in_generate=True)
+        cached = torch.stack(gen.logits, 1).float()
+        b = len(recs)
+        longer = dict(
+            batch,
+            input_ids=gen.sequences[:, :-1],
+            attention_mask=torch.cat([batch["attention_mask"], batch["attention_mask"].new_ones(b, 4)], 1),
+            mm_token_type_ids=torch.cat([batch["mm_token_type_ids"], batch["mm_token_type_ids"].new_zeros(b, 4)], 1),
+        )
+        state.drop = torch.cat([span, torch.zeros(b, 4, dtype=torch.bool, device="cuda")], 1)
+        full = model(**longer).logits[:, -5:].float()
         assert torch.equal(full.argmax(-1), cached.argmax(-1))
         assert (full - cached).abs().max() < 0.05 * full.abs().max()
