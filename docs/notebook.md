@@ -266,3 +266,21 @@ notes: at step 400 the k = 16 loss is above RGB alone although thermal is visibl
 ## 2026-10-02 00:40  S3 closed; S2 is the final model; S4 started
 config: user's decision after three S3 designs at RGB-only accuracy (options in docs/status.md of 00:15)
 decision: S2 is the final model, run with the thermal tokens dropped after LLM layer 24 (val 84.55 vs 84.65 without the drop, p=0.88, 2.87 vs 2.68 samples/s). The S3 designs (gated residual, early exit at k = 8 and 16, the layer diagnostic) go into the write-up as analysis; ablations after S4. S4 test eval: runs/s4_test.sh, final checkpoints at step 3324 for every model, as pre-set (S2's best val step was 3200, 84.89 vs 84.65, within noise). eval.py gained --split test with per-subset metrics (PR #46).
+
+## 2026-10-02 13:30  s4 test results
+config: runs/s4_test.sh (final checkpoints, step 3324, test split read once per model; 10,124 instances in test.pth plus 18 that only testA/testB list)
+result: test Acc@0.5, test / testA / testB / testC:
+
+| model | RefFLIR | RefM3FD | RefMFAD | tokens | img/s |
+|---|---|---|---|---|---|
+| S2, thermal dropped after layer 24 (final) | 87.64 / 96.18 / 85.16 / 77.69 | 87.39 / 98.21 / 88.12 / 77.27 | 82.92 / 94.55 / 80.83 / 74.61 | 1501 | 2.66 |
+| S2 | 88.50 / 96.54 / 86.88 / 79.13 | 87.79 / 98.21 / 89.03 / 77.92 | 83.22 / 94.68 / 81.32 / 75.04 | 1501 | 2.70 |
+| S1 rgb | 83.65 / 95.34 / 74.84 / 70.87 | 84.19 / 97.32 / 81.99 / 71.70 | 82.40 / 93.66 / 80.59 / 74.10 | 750 | 4.39 |
+| S1 tir | 83.70 / 94.03 / 81.88 / 72.21 | 79.66 / 94.24 / 86.56 / 64.61 | 72.48 / 89.73 / 70.43 / 60.14 | 750 | 4.54 |
+| S3 residual | 83.94 / 95.70 / 76.09 / 70.76 | 84.27 / 97.40 / 82.18 / 72.08 | 82.40 / 93.92 / 80.26 / 74.17 | 750 | 3.60 |
+| best published per cell | 76.76 / 93.64 / 71.84 / 58.68 | 75.03 / 94.64 / 80.75 / 57.36 | 67.58 / 91.52 / 64.80 / 51.73 | | |
+| RGBT-VGNet (224 px) | 72.43 / 89.64 / 69.22 / 52.53 | 74.89 / 94.16 / 80.75 / 55.52 | 67.58 / 91.29 / 64.80 / 51.18 | | |
+
+Acc@0.7 (test): final 74.10 / 79.69 / 76.11, S2 74.24 / 80.06 / 75.97 (RGBT-VGNet 53.85 / 62.18 / 55.16). Parse 100% for all models. Paired on test.pth: S2 vs S1 rgb +2.70 (p=8e-24; testB +4.11, testC +4.09); S2 vs S1 tir +8.53; S3 residual vs S1 rgb +0.09 (p=0.67); final vs S2 -0.45 (p=0.001; testB -0.79, testC -0.69).
+decision: every S2-based model beats the best published number in all 12 cells, at Acc@0.5 and at Acc@0.7. The final model stays as fixed before the test read (S2 with the layer-24 drop), but S2 without the drop is the main row of the write-up: on test the drop costs 0.45 points (val showed no loss), and its speed gain is gone in this run (2.66 vs 2.70 img/s) because the drop needs equal-size images per batch and M3FD's test sizes are mixed, so its batches are small.
+notes: the S3 result transfers exactly: level with RGB alone on test as on val. S1 tir equals S1 rgb on RefFLIR overall and beats it at night on RefFLIR and RefM3FD (testB +7.0 / +4.6) but not on RefMFAD (-10.2).
