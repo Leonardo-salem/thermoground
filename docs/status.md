@@ -1,7 +1,7 @@
 # Status
 
-- Stage: S3. The gated thermal residual (runs/s3_fused.sh) finished below RGB alone and failed the gate; next design is the thermal early-exit prefix (code merged, PR #41).
-- Best val Acc@0.5 (merged, bf16): S2 84.65 (1,516 tokens, 2.68 samples/s); S1 rgb 81.94; S3 residual 81.15 (758 tokens, 3.64 samples/s); S1 tir 76.23.
-- Open: feat/resume (issue #37; needs a kill-and-resume check before merging). Issue #23 (S3) stays open until an S3 design passes the gate.
-- Next: S2 drop-thermal-after-layer-k diagnostic (runs/s2_early_exit.sh, k = 4/8/16/24), resume check, then the thermal-first early-exit pilot (k = 8, ~800 steps).
-- Blocking: nothing.
+- Stage: S3, stopped for a decision. Three designs at RGB-only accuracy: gated thermal residual (full run, val 81.15), early exit k = 8 (pilot, 76.77 at step 800) and k = 16 (77.66 at step 800); S1 rgb 77.46 and S2 80.07 at step 800.
+- Best val Acc@0.5 (merged, bf16): S2 84.65 (1,516 tokens, 2.68 samples/s); S2 with thermal dropped after layer 24, no retraining: 84.55 (2.87 samples/s); S1 rgb 81.94; S3 residual 81.15; S1 tir 76.23.
+- Open: issue #23 (S3). Everything else merged; GPU idle.
+- Next, for the user to choose: (a) S2 with the thermal image at reduced resolution (~950 tokens instead of 1,516), 800-step pilot then full run; (b) S2 plus the layer-24 drop as the final model, S3 written up as analysis, S4 now; (c) thermal-first without a drop as the order control, for the paper.
+- Blocking: the S3 decision.
