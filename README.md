@@ -38,6 +38,20 @@ At batch 1, decoding the 29-token answer takes 85-90% of the time (43 ms per tok
 prefill take 100 ms for S1 and 205 ms for S2. FP8 here saves memory (5.2 vs 8.5 GB of weights) but not time: the
 transformers FP8 path has no fused kernels.
 
+Lower image resolution, val, without retraining (both models were trained at 1 MP):
+
+| Model, pixel cap | Val Acc@0.5 | Weak light | Visual tokens | Images/s |
+|---|---|---|---|---|
+| S2, 1 MP | 84.65 | 82.71 | 1,516 | 2.68 |
+| S2, thermal image at 250k | 83.61 | 81.61 | 1,006 | 3.62 |
+| S2, both images at 500k | 82.09 | 79.52 | 856 | 4.07 |
+| S2, both images at 250k | 77.85 | 74.12 | 460 | 5.55 |
+| S1 RGB, 1 MP | 81.94 | 79.07 | 758 | 4.28 |
+| S1 RGB, 500k | 79.23 | 76.32 | 428 | 5.93 |
+
+The thermal image tolerates a lower resolution far better than the RGB image: at 250k it costs 1.0 point with a
+third fewer tokens and stays 1.7 points above RGB alone.
+
 What the comparison does and does not control for:
 - The trained baselines in the benchmark paper use 224 x 224 input; this work uses native resolution, capped at
   1,000,000 pixels per image. The zero-shot MLLM rows in the paper also use full resolution.
@@ -65,6 +79,10 @@ What the comparison does and does not control for:
 Run-by-run details, failed designs and the reasons for each decision are in `docs/notebook.md`.
 
 ## Reproduce
+
+Every run used Qwen/Qwen3.5-4B at revision `851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a` and the dataset
+JiawenXi/RGBT-Ground-Dataset at revision `1d465486f730b627db1aa077714846d1267f3c98`; both are pinned in the code
+(`thermoground/__init__.py`, `scripts/download.sh`). Hardware: one NVIDIA L40 (48 GB), driver 580.
 
 Environment (Python 3.11, CUDA 12.8 wheels):
 
