@@ -4,10 +4,11 @@ import random
 import pytest
 import torch
 
-from thermoground import data, prompts
+from thermoground import REVISIONS, data, prompts
 from thermoground.eval import load_images, load_processor, tir_inputs
 from thermoground.fusion import Fusion, attach
 
+BASE = "Qwen/Qwen3.5-4B"
 S1_RGB = os.path.join(os.path.dirname(__file__), "..", "runs", "s1_rgb", "step-3324")
 
 
@@ -21,9 +22,9 @@ def test_fusion_at_init_matches_s1_rgb(tmp_path, zero, norm, mode):
     from peft import PeftModel
     from transformers import AutoModelForImageTextToText
 
-    model = AutoModelForImageTextToText.from_pretrained("Qwen/Qwen3.5-4B", dtype=torch.bfloat16, device_map="cuda")
+    model = AutoModelForImageTextToText.from_pretrained(BASE, revision=REVISIONS[BASE], dtype=torch.bfloat16, device_map="cuda")
     model = PeftModel.from_pretrained(model, S1_RGB).eval()
-    proc = load_processor("Qwen/Qwen3.5-4B", "left")
+    proc = load_processor(BASE, "left")
     recs = random.Random(0).sample(data.load("flir", "val"), 2)
     ims = [load_images(r, "fused") for r in recs]
     texts = [
@@ -67,9 +68,9 @@ def test_early_exit():
 
     from thermoground.fusion import attach_early_exit, image_span
 
-    model = AutoModelForImageTextToText.from_pretrained("Qwen/Qwen3.5-4B", dtype=torch.bfloat16, device_map="cuda")
+    model = AutoModelForImageTextToText.from_pretrained(BASE, revision=REVISIONS[BASE], dtype=torch.bfloat16, device_map="cuda")
     model = PeftModel.from_pretrained(model, S2).merge_and_unload().eval()
-    proc = load_processor("Qwen/Qwen3.5-4B", "left")
+    proc = load_processor(BASE, "left")
     recs = data.load("flir", "val")[:2]  # same image size, so both rows drop as many tokens
     texts = [
         proc.apply_chat_template(

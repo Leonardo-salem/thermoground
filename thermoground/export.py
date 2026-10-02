@@ -5,6 +5,7 @@ import torch
 from peft import PeftModel
 from transformers import AutoModelForImageTextToText, FineGrainedFP8Config
 
+from thermoground import REVISIONS
 from thermoground.eval import load_processor
 
 
@@ -17,7 +18,9 @@ def main():
     args = p.parse_args()
 
     bf16 = os.path.join(args.out, "bf16")
-    model = AutoModelForImageTextToText.from_pretrained(args.model, dtype=torch.bfloat16, device_map="cuda")
+    model = AutoModelForImageTextToText.from_pretrained(
+        args.model, revision=REVISIONS.get(args.model), dtype=torch.bfloat16, device_map="cuda"
+    )
     model = PeftModel.from_pretrained(model, args.adapter).merge_and_unload()
     model.save_pretrained(bf16)
     load_processor(args.model, "left").save_pretrained(bf16)

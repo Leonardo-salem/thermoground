@@ -9,7 +9,7 @@ import torch
 from peft import PeftModel
 from transformers import AutoModelForImageTextToText
 
-from thermoground import data, prompts
+from thermoground import REVISIONS, data, prompts
 from thermoground.eval import load_images, load_processor
 from thermoground.fusion import attach_early_exit, image_span
 
@@ -45,7 +45,9 @@ def main():
     p.add_argument("--out", required=True)
     args = p.parse_args()
 
-    model = AutoModelForImageTextToText.from_pretrained(args.model, dtype=torch.bfloat16, device_map="cuda")
+    model = AutoModelForImageTextToText.from_pretrained(
+        args.model, revision=REVISIONS.get(args.model), dtype=torch.bfloat16, device_map="cuda"
+    )
     if args.adapter:
         model = PeftModel.from_pretrained(model, args.adapter).merge_and_unload()
     model.eval()
