@@ -16,7 +16,7 @@ from safetensors.torch import load_file
 from torch.utils.data import DataLoader
 from transformers import AutoModelForImageTextToText, get_cosine_schedule_with_warmup, set_seed
 
-from thermoground import data, prompts
+from thermoground import REVISIONS, data, prompts
 from thermoground.eval import load_images, load_processor, metrics, predict, tir_inputs
 from thermoground.fusion import Fusion, attach, attach_early_exit, image_span
 
@@ -156,7 +156,9 @@ def main():
         json.dump(vars(args), f, indent=1)
 
     set_seed(args.seed)
-    model = AutoModelForImageTextToText.from_pretrained(args.model, dtype=torch.bfloat16, device_map="cuda")
+    model = AutoModelForImageTextToText.from_pretrained(
+        args.model, revision=REVISIONS.get(args.model), dtype=torch.bfloat16, device_map="cuda"
+    )
     if not args.no_grad_ckpt:
         model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
     model.enable_input_require_grads()

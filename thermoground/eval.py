@@ -11,7 +11,7 @@ from PIL import Image
 from safetensors import safe_open
 from transformers import AutoModelForImageTextToText, AutoProcessor
 
-from thermoground import data, prompts
+from thermoground import REVISIONS, data, prompts
 from thermoground.fusion import Fusion, attach, attach_early_exit, image_span
 
 
@@ -53,7 +53,9 @@ def metrics(rows):
 
 
 def load_processor(model_name, padding_side, max_pixels=prompts.MAX_PIXELS):
-    processor = AutoProcessor.from_pretrained(model_name, min_pixels=prompts.MIN_PIXELS, max_pixels=max_pixels)
+    processor = AutoProcessor.from_pretrained(
+        model_name, revision=REVISIONS.get(model_name), min_pixels=prompts.MIN_PIXELS, max_pixels=max_pixels
+    )
     processor.tokenizer.padding_side = padding_side
     assert processor.image_processor.size.longest_edge == max_pixels
     return processor
@@ -149,7 +151,9 @@ def main():
     recs = [r for ds in data.DATASETS for r in data.load(ds, args.split)]
     if args.limit:
         recs = random.Random(0).sample(recs, args.limit)
-    model = AutoModelForImageTextToText.from_pretrained(args.model, dtype=torch.bfloat16, device_map="cuda")
+    model = AutoModelForImageTextToText.from_pretrained(
+        args.model, revision=REVISIONS.get(args.model), dtype=torch.bfloat16, device_map="cuda"
+    )
     if args.adapter:
         # merged into the bf16 weights, as it would be deployed; unmerged LoRA runs a slow fp32 path
         model = PeftModel.from_pretrained(model, args.adapter).merge_and_unload()
