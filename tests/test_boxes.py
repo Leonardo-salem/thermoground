@@ -78,3 +78,16 @@ def test_tir_max_pixels_shrinks_only_the_thermal_image():
     rgb, tir = load_images(rec, "rgbt", tir_max_pixels=250_000)
     assert rgb.size == (1280, 960) and abs(tir.size[0] * tir.size[1] - 250_000) < 2_000
     assert abs(tir.size[0] / tir.size[1] - 4 / 3) < 0.01
+
+
+def test_rgbrgb_control_shows_the_rgb_image_twice():
+    from thermoground import data
+    from thermoground.eval import load_images
+
+    rec = data.load("flir", "val")[0]
+    a, b = load_images(rec, "rgbrgb")
+    rgb = load_images(rec, "rgb")[0]
+    assert a.tobytes() == b.tobytes() == rgb.tobytes() and a is not b
+    # same prompt as S2: only the pixels of image 2 differ
+    assert messages(rec["expr"], 2) == messages(rec["expr"], 2, tir_first=False)
+    assert "image 2 is a thermal infrared image" in messages(rec["expr"], 2)[0]["content"][-1]["text"]
