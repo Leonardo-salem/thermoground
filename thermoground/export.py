@@ -24,8 +24,11 @@ def main():
     del model
     torch.cuda.empty_cache()
     if args.fp8:
-        # The vision tower stays bf16: it is a tenth of the weights and its features feed every answer.
-        config = FineGrainedFP8Config(modules_to_not_convert=["model.visual", "lm_head"])
+        # Kept in bf16 as in Qwen's own FP8 releases: the vision tower, lm_head, and the Gated DeltaNet
+        # in_proj_a / in_proj_b, whose 32 outputs set the decay and write strength of the recurrent state;
+        # in FP8 their error compounds over the sequence (val parse rate fell to 59% on a 32-sample check).
+        keep = ["model.visual", "lm_head", "in_proj_a", "in_proj_b"]
+        config = FineGrainedFP8Config(modules_to_not_convert=keep)
         model = AutoModelForImageTextToText.from_pretrained(bf16, quantization_config=config, device_map="cuda")
         fp8 = os.path.join(args.out, "fp8")
         model.save_pretrained(fp8)
