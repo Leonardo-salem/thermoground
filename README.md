@@ -33,9 +33,12 @@ Cost on one NVIDIA L40 (bf16 unless noted, HF transformers `generate`):
 | S2 | 1,501 | 2.70 | 1.49 s | 15.9 GB |
 | S2, FP8 weights | 1,501 | 2.54 | 2.37 s | 12.5 GB |
 | S3 | 750 | 3.60 | not measured | 13.4 GB |
+| S2, TensorRT-LLM (bf16, CUDA graphs) | 1,516 | 4.56 | 0.51 s | |
 
-At batch 1, decoding the 29-token answer takes 85-90% of the time (43 ms per token in bf16); the vision encoder and
-prefill take 100 ms for S1 and 205 ms for S2. FP8 here saves memory (5.2 vs 8.5 GB of weights) but not time: the
+With HF `generate` at batch 1, decoding the 29-token answer takes 85-90% of the time (43 ms per token); the vision
+encoder and prefill take 100 ms for S1 and 205 ms for S2. TensorRT-LLM brings decoding to 8.9 ms per token and S2 to
+0.51 s per query (first token 283 ms) at the same val accuracy (84.74 vs 84.65, p = 0.82); the TensorRT-LLM rows are
+measured on val. FP8 here saves memory (5.2 vs 8.5 GB of weights) but not time: the
 transformers FP8 path has no fused kernels.
 
 Lower image resolution, val, without retraining (both models were trained at 1 MP):
@@ -107,6 +110,14 @@ Evaluation:
     runs/s4_latency.sh                  # batch-1 latency by stage
     runs/s2_early_exit.sh               # S2 with thermal tokens dropped after layer k
     runs/s4_resolution.sh               # lower pixel caps, val
+
+TensorRT-LLM runs from its own environment (Python 3.10; needs `sudo apt install libopenmpi-dev`):
+
+    uv venv --python 3.10 data/venv-trtllm
+    uv pip install --python data/venv-trtllm/bin/python -r requirements-trtllm.txt \
+        --extra-index-url https://pypi.nvidia.com --extra-index-url https://flashinfer.ai/whl/cu130 \
+        --index-strategy unsafe-best-match
+    runs/s4_trtllm.sh                   # merged S2 under TensorRT-LLM: val accuracy, batch-1 latency
 
 Every number above comes from the `metrics.json` or `latency.json` these commands write.
 

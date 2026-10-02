@@ -73,7 +73,8 @@ On one L40 with HF transformers, S2 runs at 2.70 samples/s (batch 16) and 1.49 s
 samples/s and 1.32 s for RGB alone. At batch 1, decoding the 29-token answer is 85 to 90% of the latency (43 ms per
 token, mostly per-step overhead); the second image adds 165 ms, 104 ms of it in vision encoding and prefill. FP8 weights (block
 scales, with the Gated DeltaNet gate projections kept in bf16) cost 0.33 points on test (p = 0.03) and save 3.3 GB,
-but are not faster without fused kernels. A plain four-number answer would take 17 tokens instead of 28. Lowering the
+but are not faster without fused kernels. Under TensorRT-LLM with CUDA graphs the same S2 weights answer in
+0.51 s at batch 1 (8.9 ms per answer token) with unchanged val accuracy (84.74, p = 0.82 against HF). A plain four-number answer would take 17 tokens instead of 28. Lowering the
 pixel cap at inference without retraining shows that thermal needs less resolution than RGB: with the thermal image
 at 250k pixels S2 keeps 83.61 on val (-1.0, p = 0.04) with a third fewer tokens and stays 1.7 points above RGB alone,
 while capping both images at 500k only matches RGB alone at full resolution.
