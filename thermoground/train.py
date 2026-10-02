@@ -29,10 +29,10 @@ LLM_LINEARS = (
 )
 
 
-def collate(batch, processor, modality):
+def collate(batch, processor, modality, tir_max_pixels=None):
     texts, images, tirs, answers = [], [], [], []
     for r in batch:
-        ims = load_images(r, modality)
+        ims = load_images(r, modality, tir_max_pixels)
         if modality == "fused":
             ims, tir = ims[:1], ims[1]
             tirs.append(tir)
@@ -79,11 +79,13 @@ def grouped_batches(recs, batch_size, rng):
     return batches
 
 
-def evaluate(model, fusion, processor, val, modality, out, step, epoch, early_exit=None):
+def evaluate(model, fusion, processor, val, modality, out, step, epoch, early_exit=None, tir_max_pixels=None):
     model.eval()
     start = time.time()
     with torch.autocast("cuda", dtype=torch.bfloat16), disable_input_dtype_casting(model), disable_input_dtype_casting(fusion, active=fusion is not None):
-        rows = predict(model, processor, val, modality, 16, fusion=fusion, early_exit=early_exit)
+        rows = predict(
+            model, processor, val, modality, 16, fusion=fusion, early_exit=early_exit, tir_max_pixels=tir_max_pixels
+        )
     model.train()
     with open(os.path.join(out, f"val-step{step}.jsonl"), "w") as f:
         for r in rows:
@@ -125,6 +127,7 @@ def main():
     p.add_argument("--model", default="Qwen/Qwen3.5-4B")
     p.add_argument("--modality", choices=["rgb", "tir", "rgbt", "trgb", "fused"], default="rgb")
     p.add_argument("--early-exit", type=int, help="drop the TIR image tokens after this LLM layer")
+    p.add_argument("--tir-max-pixels", type=int, help="lower pixel cap for the TIR image, in training and eval")
     p.add_argument("--init-adapter", help="start the LLM LoRA from this adapter (S3 starts from S1 rgb)")
     p.add_argument("--out", required=True)
     p.add_argument("--epochs", type=int, default=2)
@@ -232,14 +235,17 @@ def main():
         log(args.out, {"resumed_at_step": step})
         spacing = args.eval_every if step <= steps_per_epoch else args.eval_every_late
         if (step % spacing == 0 or step == stop) and step not in logged_val_steps(args.out):
-            evaluate(model, fusion, processor, val, args.modality, args.out, step, step / steps_per_epoch, early_exit)
+            evaluate(
+                model, fusion, processor, val, args.modality, args.out, step, step / steps_per_epoch, early_exit,
+                args.tir_max_pixels,
+            )
     torch.cuda.reset_peak_memory_stats()
     while step < stop:
         batches = grouped_batches(train, args.batch_size, rng)
         loader = DataLoader(
             train,
             batch_sampler=batches[skip:],
-            collate_fn=partial(collate, processor=processor, modality=args.modality),
+            collate_fn=partial(collate, processor=processor, modality=args.modality, tir_max_pixels=args.tir_max_pixels),
             num_workers=6,
         )
         pos, skip = skip, 0
@@ -285,7 +291,9 @@ def main():
             spacing = args.eval_every if step <= steps_per_epoch else args.eval_every_late
             evaluate_now = step % spacing == 0 or step == stop
             if evaluate_now:
-                evaluate(model, fusion, processor, val, args.modality, args.out, step, epoch, early_exit)
+                evaluate(
+                    model, fusion, processor, val, args.modality, args.out, step, epoch, early_exit, args.tir_max_pixels
+                )
             if save or evaluate_now:
                 t0 = time.time()  # keep checkpoint and eval time out of s_per_step
             if step == stop:
