@@ -52,20 +52,24 @@ def metrics(rows):
     return out
 
 
-def load_processor(model_name, padding_side):
-    processor = AutoProcessor.from_pretrained(model_name, min_pixels=prompts.MIN_PIXELS, max_pixels=prompts.MAX_PIXELS)
+def load_processor(model_name, padding_side, max_pixels=prompts.MAX_PIXELS):
+    processor = AutoProcessor.from_pretrained(model_name, min_pixels=prompts.MIN_PIXELS, max_pixels=max_pixels)
     processor.tokenizer.padding_side = padding_side
-    assert processor.image_processor.size.longest_edge == prompts.MAX_PIXELS
+    assert processor.image_processor.size.longest_edge == max_pixels
     return processor
 
 
-def load_images(rec, modality):
+def load_images(rec, modality, tir_max_pixels=None):
     if modality == "tir":
         return [Image.open(rec["tir"]).convert("RGB")]
     rgb = Image.open(rec["rgb"]).convert("RGB")
     if modality == "rgb":
         return [rgb]
     tir = Image.open(rec["tir"]).convert("RGB")
+    w, h = tir.size
+    if tir_max_pixels and w * h > tir_max_pixels:
+        s = (tir_max_pixels / (w * h)) ** 0.5
+        tir = tir.resize((round(w * s), round(h * s)), Image.BICUBIC)
     return [tir, rgb] if modality == "trgb" else [rgb, tir]
 
 
@@ -88,7 +92,9 @@ def tir_inputs(processor, images):
 
 
 @torch.no_grad()
-def predict(model, processor, recs, modality, batch_size, max_new_tokens=128, fusion=None, early_exit=None):
+def predict(
+    model, processor, recs, modality, batch_size, max_new_tokens=128, fusion=None, early_exit=None, tir_max_pixels=None
+):
     rows = []
     pool = ThreadPoolExecutor(8)
     if early_exit is not None:
@@ -96,7 +102,7 @@ def predict(model, processor, recs, modality, batch_size, max_new_tokens=128, fu
     else:
         batches = [recs[i : i + batch_size] for i in range(0, len(recs), batch_size)]
     for batch in batches:
-        images = list(pool.map(lambda r: load_images(r, modality), batch))
+        images = list(pool.map(lambda r: load_images(r, modality, tir_max_pixels), batch))
         llm_images = [ims[:1] for ims in images] if modality == "fused" else images
         texts = [
             processor.apply_chat_template(
@@ -136,6 +142,8 @@ def main():
     p.add_argument("--split", choices=["val", "test"], default="val", help="test only for the final models, once (S4)")
     p.add_argument("--limit", type=int, default=0, help="random subset, for smoke tests")
     p.add_argument("--batch-size", type=int, default=16)
+    p.add_argument("--max-pixels", type=int, default=prompts.MAX_PIXELS, help="pixel cap for every image")
+    p.add_argument("--tir-max-pixels", type=int, help="lower pixel cap for the TIR image only")
     args = p.parse_args()
 
     recs = [r for ds in data.DATASETS for r in data.load(ds, args.split)]
@@ -156,16 +164,20 @@ def main():
         attach(model, fusion)
     early_exit = attach_early_exit(model, args.early_exit) if args.early_exit is not None else None
     model.eval()
-    processor = load_processor(args.model, "left")
+    processor = load_processor(args.model, "left", args.max_pixels)
 
     torch.cuda.reset_peak_memory_stats()
     start = time.time()
-    rows = predict(model, processor, recs, args.modality, args.batch_size, fusion=fusion, early_exit=early_exit)
+    rows = predict(
+        model, processor, recs, args.modality, args.batch_size, fusion=fusion, early_exit=early_exit,
+        tir_max_pixels=args.tir_max_pixels,
+    )
     # Zero-shot models sometimes reason in prose before the box; let only those run long.
     retry = [i for i, r in enumerate(rows) if r["pred"] is None]
     if retry:
         again = predict(
-            model, processor, [recs[i] for i in retry], args.modality, args.batch_size, 1024, fusion, early_exit
+            model, processor, [recs[i] for i in retry], args.modality, args.batch_size, 1024, fusion, early_exit,
+            args.tir_max_pixels,
         )
         for i, r in zip(retry, again):
             rows[i] = r
@@ -182,6 +194,8 @@ def main():
         "early_exit": args.early_exit,
         "modality": args.modality,
         "split": args.split,
+        "max_pixels": args.max_pixels,
+        "tir_max_pixels": args.tir_max_pixels,
         "samples_per_s": round(len(rows) / elapsed, 2),
         "vis_tokens": round(sum(r["vis_tokens"] for r in rows) / len(rows), 1),
         "batch_size": args.batch_size,

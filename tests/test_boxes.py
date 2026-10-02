@@ -68,3 +68,13 @@ def test_test_metrics_per_subset():
     assert (m["test"]["n"], m["test"]["acc50"]) == (3, 66.67)
     assert (m["testA"]["n"], m["testB"]["n"], m["testC"]["n"]) == (1, 2, 1)
     assert m["testB"]["acc50"] == 50.0 and m["all"]["n"] == 4
+
+
+def test_tir_max_pixels_shrinks_only_the_thermal_image():
+    from thermoground import data
+    from thermoground.eval import load_images
+
+    rec = data.load("mfad", "val")[0]
+    rgb, tir = load_images(rec, "rgbt", tir_max_pixels=250_000)
+    assert rgb.size == (1280, 960) and abs(tir.size[0] * tir.size[1] - 250_000) < 2_000
+    assert abs(tir.size[0] / tir.size[1] - 4 / 3) < 0.01
