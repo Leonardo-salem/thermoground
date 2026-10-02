@@ -1,7 +1,9 @@
 import argparse
 import os
+import shutil
 
 import torch
+from huggingface_hub import hf_hub_download
 from peft import PeftModel
 from transformers import AutoModelForImageTextToText, FineGrainedFP8Config
 
@@ -24,6 +26,11 @@ def main():
     model = PeftModel.from_pretrained(model, args.adapter).merge_and_unload()
     model.save_pretrained(bf16)
     load_processor(args.model, "left").save_pretrained(bf16)
+    if args.model in REVISIONS:
+        # transformers 5.17 rewrites the config (vision rope_type "axial", partial_rotary_factor moved), which
+        # TensorRT-LLM 1.3 rejects; the weights are unchanged, so ship the original config.
+        original = hf_hub_download(args.model, "config.json", revision=REVISIONS[args.model])
+        shutil.copy(original, os.path.join(bf16, "config.json"))
     del model
     torch.cuda.empty_cache()
     if args.fp8:
