@@ -290,3 +290,18 @@ config: runs/s4_fp8.sh (thermoground/export.py: S2 merged, LLM linear layers in 
 result: val Acc@0.5 84.15 vs bf16 84.65 (paired +22 / -32, p=0.22), weak 82.60 vs 82.71. Test (read once): 87.64 / 87.39 / 83.22 overall vs bf16 88.50 / 87.79 / 83.22 (paired -0.33, p=0.03); testB -0.14 (p=0.62), testC -0.43 (p=0.11); still above the best published number in all 12 cells. Weights 5.2 vs 8.5 GB, peak 12.5 vs 15.9 GB, 2.54 vs 2.70 samples/s.
 decision: FP8 export done; it buys memory, not speed, in transformers (activation quantization and block-scaled matmuls without fused kernels). Speed comes from an inference engine (TensorRT-LLM, vLLM as fallback), next in the speed work with a batch-1 latency profile. Qwen3.5-2B vs 4B is optional, on the user's call after everything else.
 notes: the first export also quantized in_proj_a / in_proj_b (32 outputs each, they set the recurrent state's decay and write strength): parse rate 59% and answers back in the base model's code-fence format on 32 val samples. Qwen's FP8 releases keep exactly these in bf16.
+
+## 2026-10-02 15:35  s4 batch-1 latency
+config: runs/s4_latency.sh (thermoground/latency.py; 150 val samples, 50 per sub-dataset, one query at a time on the L40, HF transformers generate, adapters merged)
+result: median ms (p90 in brackets):
+
+| model | load | preprocess | vision | prefill | decode | per token | total | peak GB |
+|---|---|---|---|---|---|---|---|---|
+| S1 rgb | 7 | 17 | 31 | 70 | 1190 | 42.6 | 1325 (1423) | 8.8 |
+| S2 | 14 | 40 | 64 | 141 | 1231 | 44.1 | 1490 (1585) | 9.0 |
+| S2, layer-24 drop | 12 | 45 | 64 | 131 | 1255 | 45.0 | 1535 (1599) | 8.9 |
+| S2 FP8 | 11 | 42 | 63 | 114 | 2117 | 75.7 | 2367 (2444) | 5.7 |
+
+All answers are 29 tokens. By sub-dataset, S2 totals 1351 (FLIR, 640 visual tokens) / 1508 (M3FD, 1536) / 1558 (MFAD, 1944).
+decision: decoding is 85-90% of the latency and does not depend on the image: 43 ms per token is HF generate's per-step overhead (Python, no CUDA graphs), well above the L40's memory-bandwidth floor of roughly 10 ms per token for 8.5 GB of bf16 weights. The second image costs 165 ms; the layer-24 drop saves 10 ms of prefill and loses it to the extra Python in its forward; FP8 decodes 70% slower without fused kernels. Speed work, in order: (1) an inference engine with CUDA graphs: TensorRT-LLM lists Qwen3_5ForConditionalGeneration (language, image, video; CUDA graph supported), vLLM supports it too; (2) a shorter answer: four numbers with spaces are 17 tokens against 28 for the JSON (Qwen tokenizes digits one by one), so about 40% less decoding; needs a retrain; (3) resolution sweep for vision and prefill.
+notes: TensorRT Edge-LLM (Jetson/DRIVE) lists Qwen3.5 only as text-only and Qwen2.5-VL / Qwen3-VL as VLMs; Orin runs FP16, INT8 and INT4 only, no FP8.
