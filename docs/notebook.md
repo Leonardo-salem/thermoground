@@ -305,3 +305,23 @@ result: median ms (p90 in brackets):
 All answers are 29 tokens. By sub-dataset, S2 totals 1351 (FLIR, 640 visual tokens) / 1508 (M3FD, 1536) / 1558 (MFAD, 1944).
 decision: decoding is 85-90% of the latency and does not depend on the image: 43 ms per token is HF generate's per-step overhead (Python, no CUDA graphs), well above the L40's memory-bandwidth floor of roughly 10 ms per token for 8.5 GB of bf16 weights. The second image costs 165 ms; the layer-24 drop saves 10 ms of prefill and loses it to the extra Python in its forward; FP8 decodes 70% slower without fused kernels. Speed work, in order: (1) an inference engine with CUDA graphs: TensorRT-LLM lists Qwen3_5ForConditionalGeneration (language, image, video; CUDA graph supported), vLLM supports it too; (2) a shorter answer: four numbers with spaces are 17 tokens against 28 for the JSON (Qwen tokenizes digits one by one), so about 40% less decoding; needs a retrain; (3) resolution sweep for vision and prefill.
 notes: TensorRT Edge-LLM (Jetson/DRIVE) lists Qwen3.5 only as text-only and Qwen2.5-VL / Qwen3-VL as VLMs; Orin runs FP16, INT8 and INT4 only, no FP8.
+
+## 2026-10-02 17:40  s4 resolution sweep (val, no retraining)
+config: runs/s4_resolution.sh (final S2 and S1 rgb, both trained at a 1,000,000-pixel cap; eval with a lower cap for every image, or for the thermal image only; batch 16, HF generate)
+result: val Acc@0.5 / weak light / visual tokens per sample / samples/s:
+
+| model, pixel cap | Acc@0.5 | weak | tokens | samples/s | paired vs S2 at 1 MP |
+|---|---|---|---|---|---|
+| S2, 1 MP (trained) | 84.65 | 82.71 | 1516 | 2.68 | |
+| S2, thermal at 250k | 83.61 | 81.61 | 1006 | 3.62 | -1.03, p=0.04 |
+| S2, thermal at 65k | 79.72 | 77.20 | 828 | 4.06 | -4.92, p=3e-16 |
+| S2, 500k | 82.09 | 79.52 | 856 | 4.07 | -2.56, p=1.5e-6 |
+| S2, 250k | 77.85 | 74.12 | 460 | 5.55 | -6.79 |
+| S2, 125k | 63.63 | 60.35 | 216 | 7.03 | -21.01 |
+| S1 rgb, 1 MP (trained) | 81.94 | 79.07 | 758 | 4.28 | -2.71 |
+| S1 rgb, 500k | 79.23 | 76.32 | 428 | 5.93 | -5.41 |
+| S1 rgb, 250k | 73.92 | 69.16 | 230 | 7.42 | -10.73 |
+| S1 rgb, 125k | 59.50 | 55.40 | 108 | 9.07 | -25.15 |
+
+decision: without retraining, accuracy falls fast below 0.5 MP for both models (both were trained at 1 MP, and testC-like small objects lose their pixels first). Thermal tolerates lower resolution much better than RGB: thermal at 250k costs 1.0 point with a third fewer tokens and stays 1.7 above RGB alone (p=0.006), while all-images at 500k is only level with RGB alone at 1 MP (+0.15, p=0.89) with more tokens. This supports the planned S2 retrain with the thermal image at reduced resolution; training at the lower cap should recover part of the remaining point. At thermal 65k, RefFLIR falls to 74.01, below RGB alone (78.95): the model trained on full-resolution thermal is misled by a coarse one.
+notes: at batch 1 the vision encoder and prefill are 15% of the latency, so these token savings matter for memory and batched throughput now, and for latency once decoding is fast (TensorRT-LLM).
