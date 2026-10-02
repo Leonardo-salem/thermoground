@@ -262,3 +262,72 @@ config: runs/s3_ee16.sh (thermal first, thermal tokens dropped after layer 16; f
 result: val Acc@0.5 at steps 400 / 800: 76.33 / 77.66 (S1 rgb 75.54 / 77.46, S2 78.15 / 80.07). At 800: FLIR 75.82 / M3FD 79.76 / MFAD 78.26, weak 75.66; paired vs S1 rgb +101 / -97 (p=0.83), vs S2 +57 / -106 (p=1.5e-4). Loss at 400 / 800: 0.429 / 0.392 (S1 rgb 0.423 / 0.403, S2 0.412 / 0.378). 7.9 s/step, 21.7 GB peak.
 decision: k = 16 fails like k = 8. Third S3 design in a row at RGB-only level after the residual run and the k = 8 pilot, so S3 stops here for the user's decision (plan: stop and wait when a gate keeps failing after real changes). Checkpoints up to step 800 kept in runs/s3_ee16/; re-running the script resumes from step 800.
 notes: at step 400 the k = 16 loss is above RGB alone although thermal is visible for 16 layers, so the thermal-first order (box on image 2, RGB positions shifted past the thermal image) may cost as much as the drop. Across the three designs, the only token-saving change that kept S2's accuracy is the training-free drop after layer 24 (84.55 vs 84.65, 7% faster).
+
+## 2026-10-02 00:40  S3 closed; S2 is the final model; S4 started
+config: user's decision after three S3 designs at RGB-only accuracy (options in docs/status.md of 00:15)
+decision: S2 is the final model, run with the thermal tokens dropped after LLM layer 24 (val 84.55 vs 84.65 without the drop, p=0.88, 2.87 vs 2.68 samples/s). The S3 designs (gated residual, early exit at k = 8 and 16, the layer diagnostic) go into the write-up as analysis; ablations after S4. S4 test eval: runs/s4_test.sh, final checkpoints at step 3324 for every model, as pre-set (S2's best val step was 3200, 84.89 vs 84.65, within noise). eval.py gained --split test with per-subset metrics (PR #46).
+
+## 2026-10-02 13:30  s4 test results
+config: runs/s4_test.sh (final checkpoints, step 3324, test split read once per model; 10,124 instances in test.pth plus 18 that only testA/testB list)
+result: test Acc@0.5, test / testA / testB / testC:
+
+| model | RefFLIR | RefM3FD | RefMFAD | tokens | img/s |
+|---|---|---|---|---|---|
+| S2, thermal dropped after layer 24 (final) | 87.64 / 96.18 / 85.16 / 77.69 | 87.39 / 98.21 / 88.12 / 77.27 | 82.92 / 94.55 / 80.83 / 74.61 | 1501 | 2.66 |
+| S2 | 88.50 / 96.54 / 86.88 / 79.13 | 87.79 / 98.21 / 89.03 / 77.92 | 83.22 / 94.68 / 81.32 / 75.04 | 1501 | 2.70 |
+| S1 rgb | 83.65 / 95.34 / 74.84 / 70.87 | 84.19 / 97.32 / 81.99 / 71.70 | 82.40 / 93.66 / 80.59 / 74.10 | 750 | 4.39 |
+| S1 tir | 83.70 / 94.03 / 81.88 / 72.21 | 79.66 / 94.24 / 86.56 / 64.61 | 72.48 / 89.73 / 70.43 / 60.14 | 750 | 4.54 |
+| S3 residual | 83.94 / 95.70 / 76.09 / 70.76 | 84.27 / 97.40 / 82.18 / 72.08 | 82.40 / 93.92 / 80.26 / 74.17 | 750 | 3.60 |
+| best published per cell | 76.76 / 93.64 / 71.84 / 58.68 | 75.03 / 94.64 / 80.75 / 57.36 | 67.58 / 91.52 / 64.80 / 51.73 | | |
+| RGBT-VGNet (224 px) | 72.43 / 89.64 / 69.22 / 52.53 | 74.89 / 94.16 / 80.75 / 55.52 | 67.58 / 91.29 / 64.80 / 51.18 | | |
+
+Acc@0.7 (test): final 74.10 / 79.69 / 76.11, S2 74.24 / 80.06 / 75.97 (RGBT-VGNet 53.85 / 62.18 / 55.16). Parse 100% for all models. Paired on test.pth: S2 vs S1 rgb +2.70 (p=8e-24; testB +4.11, testC +4.09); S2 vs S1 tir +8.53; S3 residual vs S1 rgb +0.09 (p=0.67); final vs S2 -0.45 (p=0.001; testB -0.79, testC -0.69).
+decision: every S2-based model beats the best published number in all 12 cells, at Acc@0.5 and at Acc@0.7. The final model stays as fixed before the test read (S2 with the layer-24 drop), but S2 without the drop is the main row of the write-up: on test the drop costs 0.45 points (val showed no loss), and its speed gain is gone in this run (2.66 vs 2.70 img/s) because the drop needs equal-size images per batch and M3FD's test sizes are mixed, so its batches are small.
+notes: the S3 result transfers exactly: level with RGB alone on test as on val. S1 tir equals S1 rgb on RefFLIR overall and beats it at night on RefFLIR and RefM3FD (testB +7.0 / +4.6) but not on RefMFAD (-10.2).
+
+## 2026-10-02 15:05  s4 fp8 export
+config: runs/s4_fp8.sh (thermoground/export.py: S2 merged, LLM linear layers in FP8 e4m3 with 128x128 block scales and dynamic activation scaling; vision tower, lm_head and the Gated DeltaNet in_proj_a / in_proj_b kept in bf16)
+result: val Acc@0.5 84.15 vs bf16 84.65 (paired +22 / -32, p=0.22), weak 82.60 vs 82.71. Test (read once): 87.64 / 87.39 / 83.22 overall vs bf16 88.50 / 87.79 / 83.22 (paired -0.33, p=0.03); testB -0.14 (p=0.62), testC -0.43 (p=0.11); still above the best published number in all 12 cells. Weights 5.2 vs 8.5 GB, peak 12.5 vs 15.9 GB, 2.54 vs 2.70 samples/s.
+decision: FP8 export done; it buys memory, not speed, in transformers (activation quantization and block-scaled matmuls without fused kernels). Speed comes from an inference engine (TensorRT-LLM, vLLM as fallback), next in the speed work with a batch-1 latency profile. Qwen3.5-2B vs 4B is optional, on the user's call after everything else.
+notes: the first export also quantized in_proj_a / in_proj_b (32 outputs each, they set the recurrent state's decay and write strength): parse rate 59% and answers back in the base model's code-fence format on 32 val samples. Qwen's FP8 releases keep exactly these in bf16.
+
+## 2026-10-02 15:35  s4 batch-1 latency
+config: runs/s4_latency.sh (thermoground/latency.py; 150 val samples, 50 per sub-dataset, one query at a time on the L40, HF transformers generate, adapters merged)
+result: median ms (p90 in brackets):
+
+| model | load | preprocess | vision | prefill | decode | per token | total | peak GB |
+|---|---|---|---|---|---|---|---|---|
+| S1 rgb | 7 | 17 | 31 | 70 | 1190 | 42.6 | 1325 (1423) | 8.8 |
+| S2 | 14 | 40 | 64 | 141 | 1231 | 44.1 | 1490 (1585) | 9.0 |
+| S2, layer-24 drop | 12 | 45 | 64 | 131 | 1255 | 45.0 | 1535 (1599) | 8.9 |
+| S2 FP8 | 11 | 42 | 63 | 114 | 2117 | 75.7 | 2367 (2444) | 5.7 |
+
+All answers are 29 tokens. By sub-dataset, S2 totals 1351 (FLIR, 640 visual tokens) / 1508 (M3FD, 1536) / 1558 (MFAD, 1944).
+decision: decoding is 85-90% of the latency and does not depend on the image: 43 ms per token is HF generate's per-step overhead (Python, no CUDA graphs), well above the L40's memory-bandwidth floor of roughly 10 ms per token for 8.5 GB of bf16 weights. The second image costs 165 ms; the layer-24 drop saves 10 ms of prefill and loses it to the extra Python in its forward; FP8 decodes 70% slower without fused kernels. Speed work, in order: (1) an inference engine with CUDA graphs: TensorRT-LLM lists Qwen3_5ForConditionalGeneration (language, image, video; CUDA graph supported), vLLM supports it too; (2) a shorter answer: four numbers with spaces are 17 tokens against 28 for the JSON (Qwen tokenizes digits one by one), so about 40% less decoding; needs a retrain; (3) resolution sweep for vision and prefill.
+notes: TensorRT Edge-LLM (Jetson/DRIVE) lists Qwen3.5 only as text-only and Qwen2.5-VL / Qwen3-VL as VLMs; Orin runs FP16, INT8 and INT4 only, no FP8.
+
+## 2026-10-02 17:40  s4 resolution sweep (val, no retraining)
+config: runs/s4_resolution.sh (final S2 and S1 rgb, both trained at a 1,000,000-pixel cap; eval with a lower cap for every image, or for the thermal image only; batch 16, HF generate)
+result: val Acc@0.5 / weak light / visual tokens per sample / samples/s:
+
+| model, pixel cap | Acc@0.5 | weak | tokens | samples/s | paired vs S2 at 1 MP |
+|---|---|---|---|---|---|
+| S2, 1 MP (trained) | 84.65 | 82.71 | 1516 | 2.68 | |
+| S2, thermal at 250k | 83.61 | 81.61 | 1006 | 3.62 | -1.03, p=0.04 |
+| S2, thermal at 65k | 79.72 | 77.20 | 828 | 4.06 | -4.92, p=3e-16 |
+| S2, 500k | 82.09 | 79.52 | 856 | 4.07 | -2.56, p=1.5e-6 |
+| S2, 250k | 77.85 | 74.12 | 460 | 5.55 | -6.79 |
+| S2, 125k | 63.63 | 60.35 | 216 | 7.03 | -21.01 |
+| S1 rgb, 1 MP (trained) | 81.94 | 79.07 | 758 | 4.28 | -2.71 |
+| S1 rgb, 500k | 79.23 | 76.32 | 428 | 5.93 | -5.41 |
+| S1 rgb, 250k | 73.92 | 69.16 | 230 | 7.42 | -10.73 |
+| S1 rgb, 125k | 59.50 | 55.40 | 108 | 9.07 | -25.15 |
+
+decision: without retraining, accuracy falls fast below 0.5 MP for both models (both were trained at 1 MP, and testC-like small objects lose their pixels first). Thermal tolerates lower resolution much better than RGB: thermal at 250k costs 1.0 point with a third fewer tokens and stays 1.7 above RGB alone (p=0.006), while all-images at 500k is only level with RGB alone at 1 MP (+0.15, p=0.89) with more tokens. This supports the planned S2 retrain with the thermal image at reduced resolution; training at the lower cap should recover part of the remaining point. At thermal 65k, RefFLIR falls to 74.01, below RGB alone (78.95): the model trained on full-resolution thermal is misled by a coarse one.
+notes: at batch 1 the vision encoder and prefill are 15% of the latency, so these token savings matter for memory and batched throughput now, and for latency once decoding is fast (TensorRT-LLM).
+
+## 2026-10-02 17:55  s4 tensorrt-llm
+config: runs/s4_trtllm.sh (S2 merged; TensorRT-LLM 1.3.0rc29, PyTorch backend, CUDA graphs up to batch 16, separate environment data/venv-trtllm from requirements-trtllm.txt; val accuracy with the engine's own batching, then batch-1 latency on the same 150 val samples as runs/s4_latency.sh, end to end from the image files)
+result: val Acc@0.5 84.74 vs 84.65 with HF (paired +11 / -9, p=0.82; 60% of boxes identical, the rest differ slightly through other kernels), weak 82.82, parse 100%. Throughput 4.56 vs 2.68 samples/s. Batch-1 median: 511 ms vs 1490 ms; first token 283 ms (load, preprocessing, vision and prefill: 259 ms with HF), then 8.9 ms per answer token vs 44. By sub-dataset: 388 / 511 / 563 ms.
+decision: the engine removes the decoding overhead: 2.9x lower latency at batch 1 with the same accuracy. The first token is now 55% of the latency, so the next savings are fewer tokens in (thermal at 250k, -510 visual tokens) and out (four plain numbers, 17 instead of 28 tokens, about -95 ms). FP8 under the engine needs a ModelOpt checkpoint; not done.
+notes: three setup issues, all fixed in the scripts: export.py now ships the original config (transformers 5.17 writes a vision rope_type "axial" that TensorRT-LLM rejects); FlashInfer's rope kernel compiles at first use, which needs ninja on PATH and, with a CUDA 12.2 system nvcc and a CUDA 13 torch, its prebuilt cu130 kernel cache (flashinfer-jit-cache); OpenMPI from apt.
