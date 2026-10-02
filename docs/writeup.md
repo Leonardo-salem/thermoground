@@ -83,7 +83,7 @@ while capping both images at 500k only matches RGB alone at full resolution.
 
 One training seed, with about one point of run-to-run variation from non-deterministic GPU kernels; one model for
 all three sub-datasets where the benchmark trains one per sub-dataset; native resolution where the trained
-baselines use 224 px. The latency numbers come from an unoptimised inference stack.
+baselines use 224 px. Latency was measured on a data-centre GPU (L40), not on edge hardware.
 
 ## 6. Reproducibility
 
