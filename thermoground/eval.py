@@ -45,6 +45,10 @@ def metrics(rows):
             "weak": summarize([r for r in sel if r["light"] in data.WEAK]),
             "normal": summarize([r for r in sel if r["light"] not in data.WEAK]),
         }
+        if sel and sel[0]["split"] == "test":
+            # the paper's overall number is test.pth; testA/testB hold 18 instances it lacks
+            for name in ("test", "testA", "testB", "testC"):
+                out[ds][name] = summarize([r for r in sel if name in r["subsets"]])
     return out
 
 
@@ -129,11 +133,12 @@ def main():
     p.add_argument("--adapter", help="LoRA adapter directory saved by train.py")
     p.add_argument("--fusion", help="fusion.safetensors saved by train.py, for --modality fused")
     p.add_argument("--out", required=True)
-    p.add_argument("--limit", type=int, default=0, help="random val subset, for smoke tests")
+    p.add_argument("--split", choices=["val", "test"], default="val", help="test only for the final models, once (S4)")
+    p.add_argument("--limit", type=int, default=0, help="random subset, for smoke tests")
     p.add_argument("--batch-size", type=int, default=16)
     args = p.parse_args()
 
-    recs = [r for ds in data.DATASETS for r in data.load(ds, "val")]
+    recs = [r for ds in data.DATASETS for r in data.load(ds, args.split)]
     if args.limit:
         recs = random.Random(0).sample(recs, args.limit)
     model = AutoModelForImageTextToText.from_pretrained(args.model, dtype=torch.bfloat16, device_map="cuda")
@@ -176,6 +181,7 @@ def main():
         "fusion": args.fusion,
         "early_exit": args.early_exit,
         "modality": args.modality,
+        "split": args.split,
         "samples_per_s": round(len(rows) / elapsed, 2),
         "vis_tokens": round(sum(r["vis_tokens"] for r in rows) / len(rows), 1),
         "batch_size": args.batch_size,
