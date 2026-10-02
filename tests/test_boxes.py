@@ -55,3 +55,16 @@ def test_from_model_clamps_to_image():
 def test_long_expressions_are_capped():
     text = messages("a" * 10_000, 1)[0]["content"][-1]["text"]
     assert len(text) < MAX_EXPR_CHARS + 200
+
+
+def test_test_metrics_per_subset():
+    from thermoground.eval import metrics
+
+    def row(subsets, iou):
+        return {"dataset": "flir", "split": "test", "subsets": subsets, "light": "normal", "iou": iou, "pred": [0, 0, 1, 1]}
+
+    rows = [row(["test", "testA"], 0.9), row(["test", "testB"], 0.2), row(["testB"], 0.8), row(["test", "testC"], 0.6)]
+    m = metrics(rows)["flir"]
+    assert (m["test"]["n"], m["test"]["acc50"]) == (3, 66.67)
+    assert (m["testA"]["n"], m["testB"]["n"], m["testC"]["n"]) == (1, 2, 1)
+    assert m["testB"]["acc50"] == 50.0 and m["all"]["n"] == 4
