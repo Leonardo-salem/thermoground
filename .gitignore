@@ -4,3 +4,10 @@ runs/*/
 *.safetensors
 .venv/
 __pycache__/
+paper/*.aux
+paper/*.log
+paper/*.bbl
+paper/*.blg
+paper/*.fls
+paper/*.fdb_latexmk
+paper/*.out
