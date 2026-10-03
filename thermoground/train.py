@@ -128,6 +128,7 @@ def main():
     p.add_argument("--modality", choices=["rgb", "tir", "rgbt", "rgbrgb", "trgb", "fused"], default="rgb")
     p.add_argument("--early-exit", type=int, help="drop the TIR image tokens after this LLM layer")
     p.add_argument("--tir-max-pixels", type=int, help="lower pixel cap for the TIR image, in training and eval")
+    p.add_argument("--max-pixels", type=int, default=prompts.MAX_PIXELS, help="pixel cap for every image")
     p.add_argument("--init-adapter", help="start the LLM LoRA from this adapter (S3 starts from S1 rgb)")
     p.add_argument("--out", required=True)
     p.add_argument("--epochs", type=int, default=2)
@@ -191,7 +192,7 @@ def main():
         groups.append({"params": [fusion.g], "lr": args.gate_lr or fusion_lr, "eps": args.fusion_eps})
         params = params + fusion_params + [fusion.g]
     trainable = sum(p.numel() for p in params)
-    processor = load_processor(args.model, "left")
+    processor = load_processor(args.model, "left", args.max_pixels)
 
     train = [r for ds in data.DATASETS for r in data.load(ds, "train")]
     if args.limit:
