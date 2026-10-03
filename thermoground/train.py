@@ -125,7 +125,7 @@ def log(out, entry):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--model", default="Qwen/Qwen3.5-4B")
-    p.add_argument("--modality", choices=["rgb", "tir", "rgbt", "trgb", "fused"], default="rgb")
+    p.add_argument("--modality", choices=["rgb", "tir", "rgbt", "rgbrgb", "trgb", "fused"], default="rgb")
     p.add_argument("--early-exit", type=int, help="drop the TIR image tokens after this LLM layer")
     p.add_argument("--tir-max-pixels", type=int, help="lower pixel cap for the TIR image, in training and eval")
     p.add_argument("--init-adapter", help="start the LLM LoRA from this adapter (S3 starts from S1 rgb)")

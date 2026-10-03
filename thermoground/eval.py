@@ -67,6 +67,8 @@ def load_images(rec, modality, tir_max_pixels=None):
     rgb = Image.open(rec["rgb"]).convert("RGB")
     if modality == "rgb":
         return [rgb]
+    if modality == "rgbrgb":  # control: the S2 input with the thermal image replaced by a copy of the RGB image
+        return [rgb, rgb.copy()]
     tir = Image.open(rec["tir"]).convert("RGB")
     w, h = tir.size
     if tir_max_pixels and w * h > tir_max_pixels:
@@ -136,7 +138,7 @@ def predict(
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--model", default="Qwen/Qwen3.5-4B")
-    p.add_argument("--modality", choices=["rgb", "tir", "rgbt", "trgb", "fused"], default="rgb")
+    p.add_argument("--modality", choices=["rgb", "tir", "rgbt", "rgbrgb", "trgb", "fused"], default="rgb")
     p.add_argument("--early-exit", type=int, help="drop the TIR image tokens after this LLM layer")
     p.add_argument("--adapter", help="LoRA adapter directory saved by train.py")
     p.add_argument("--fusion", help="fusion.safetensors saved by train.py, for --modality fused")
