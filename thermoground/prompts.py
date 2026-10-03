@@ -1,3 +1,4 @@
+import json
 import re
 
 MIN_PIXELS = 65536
@@ -21,14 +22,25 @@ TRGB = (
 )
 
 
-def messages(expr, n_images, tir_first=False):
+# The JSON answer is 28 tokens (digits are single tokens); four plain numbers are 17.
+PLAIN = "Reply with only the four box coordinates x1 y1 x2 y2."
+
+
+def messages(expr, n_images, tir_first=False, answer="json"):
     template = RGB if n_images == 1 else TRGB if tir_first else RGBT
     text = template.format(expr=expr[:MAX_EXPR_CHARS])
+    if answer == "plain":
+        text = text.replace("Reply with only the bounding box as JSON.", PLAIN)
     return [{"role": "user", "content": [{"type": "image"}] * n_images + [{"type": "text", "text": text}]}]
 
 
 # Qwen3.5 and Qwen3-VL give boxes in 0..1000 of the image width and height (checked on val, see
 # docs/notebook.md), so the processor's resize to multiples of 32 does not enter the mapping.
+def answer_text(box, w, h, answer="json"):
+    b = to_model(box, w, h)
+    return " ".join(map(str, b)) if answer == "plain" else json.dumps({"bbox_2d": b})
+
+
 def to_model(box, w, h):
     return [round(box[0] * 1000 / w), round(box[1] * 1000 / h), round(box[2] * 1000 / w), round(box[3] * 1000 / h)]
 
@@ -40,10 +52,12 @@ def from_model(box, w, h):
 
 _NUM = r"-?\d+(?:\.\d+)?"
 _BOX = re.compile(rf"\[\s*({_NUM})\s*,\s*({_NUM})\s*,\s*({_NUM})\s*,\s*({_NUM})\s*\]")
+_PLAIN = re.compile(rf"\s*({_NUM})\s+({_NUM})\s+({_NUM})\s+({_NUM})\s*")
 
 
 def parse_box(text):
-    """First [x1, y1, x2, y2] after "bbox_2d", else the first four-number list; None if there is none."""
+    """First [x1, y1, x2, y2] after "bbox_2d", else the first four-number list, else an answer of exactly four
+    numbers; None if there is none."""
     i = text.find("bbox_2d")
-    m = _BOX.search(text, max(i, 0))
+    m = _BOX.search(text, max(i, 0)) or _PLAIN.fullmatch(text)
     return [float(v) for v in m.groups()] if m else None

@@ -42,6 +42,7 @@ def main():
     p.add_argument("--modality", choices=["rgb", "tir", "rgbt"], default="rgb")
     p.add_argument("--early-exit", type=int, help="drop the TIR image tokens after this LLM layer")
     p.add_argument("--per-dataset", type=int, default=50, help="val samples per sub-dataset")
+    p.add_argument("--answer", choices=["json", "plain"], default="json")
     p.add_argument("--out", required=True)
     args = p.parse_args()
 
@@ -64,7 +65,7 @@ def main():
 
         def prepare():
             text = processor.apply_chat_template(
-                prompts.messages(r["expr"], len(images)), tokenize=False, add_generation_prompt=True, enable_thinking=False
+                prompts.messages(r["expr"], len(images), answer=args.answer), tokenize=False, add_generation_prompt=True, enable_thinking=False
             )
             return processor(text=[text], images=images, return_tensors="pt").to("cuda")
 
