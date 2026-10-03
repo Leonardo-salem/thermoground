@@ -372,3 +372,8 @@ decision: a second architecture for the paper's claim that thermal helps a VLM t
 result (2026-10-03 10:02): Qwen3-VL S1 rgb at step 400: val Acc@0.5 75.30 (FLIR 74.18 / M3FD 77.38 / MFAD 75.56, weak 70.93, Acc@0.7 63.63), level with Qwen3.5 S1 rgb at step 400 (75.54, p=0.78). Stopped there as agreed. Qwen3-VL S2 smoke: loss 0.84 / 0.46 / 0.39, parse 100%, 9.1 s/step; launched with --max-steps 400 (extend to 800 only if the S2-minus-S1 gap is unclear at 400).
 result (2026-10-03 11:20): Qwen3-VL S2 at step 400: val Acc@0.5 77.12 (FLIR 78.62 / M3FD 77.38 / MFAD 76.35, weak 74.78, Acc@0.7 66.73). Thermal gain on Qwen3-VL (S2 vs S1 rgb, paired, step 400): +1.82 (p=0.011), FLIR +4.44 (p=0.009), weak +3.85 (p=0.0004); on Qwen3.5 at the same step: +2.61, FLIR +6.25, weak +3.74. Qwen3-VL S2 vs Qwen3.5 S2: -1.03 (p=0.19).
 decision: the thermal gain carries over to a standard full-attention VLM of the same size, with the same pattern (largest at night and on FLIR). Both Qwen3-VL runs stopped at step 400 (user: no more spend on this model); resumable. Next: the thermal token-budget method.
+
+## 2026-10-03 11:45  m2: thermal token budgets, pilot
+config: runs/m2_token_budget.sh (--modality rgbt_budget: S2 recipe, each sample draws a thermal budget from {none, 65k, 250k pixels, full S2 input} with equal probability; none uses the one-image RGB prompt; batch 1 x 16; pilot to step 800; in-training val at full thermal)
+result: smoke: loss 0.56 / 0.34 / 0.15, parse 100%, 6.9 s/step (S2 8.7).
+decision: the pilot passes if, at full thermal, it stays within noise of S2 at steps 400 / 800 (78.15 / 80.07). After it: val at each fixed budget (none = RGB only, 65k, 250k, full) and with a brightness rule, against S1 rgb and S2.
