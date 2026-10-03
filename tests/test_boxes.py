@@ -107,3 +107,20 @@ def test_thermal_budget_draws_every_budget():
         seen.add(0 if len(ims) == 1 else ims[1].size[0] * ims[1].size[1])
     assert len(seen) == len(TIR_BUDGETS)
     assert 0 in seen and 1280 * 960 in seen  # none, and the full image as in S2
+
+
+def test_plain_answer_round_trip():
+    from thermoground.prompts import answer_text
+
+    w, h = 640, 512
+    box = [100, 50, 300, 400]
+    text = answer_text(box, w, h, "plain")
+    assert text == "156 98 469 781" and len(text.split()) == 4
+    back = from_model(parse_box(text), w, h)
+    assert iou(box, back) > 0.98
+    assert "four box coordinates" in messages("a car", 2, answer="plain")[0]["content"][-1]["text"]
+
+
+@pytest.mark.parametrize("text", ["1 2 3", "1 2 3 4 5", "x1 y1 x2 y2", "box: 1 2"])
+def test_plain_parser_needs_exactly_four_numbers(text):
+    assert parse_box(text) is None

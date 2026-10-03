@@ -97,7 +97,8 @@ def tir_inputs(processor, images):
 
 @torch.no_grad()
 def predict(
-    model, processor, recs, modality, batch_size, max_new_tokens=128, fusion=None, early_exit=None, tir_max_pixels=None
+    model, processor, recs, modality, batch_size, max_new_tokens=128, fusion=None, early_exit=None, tir_max_pixels=None,
+    answer="json",
 ):
     rows = []
     pool = ThreadPoolExecutor(8)
@@ -110,7 +111,7 @@ def predict(
         llm_images = [ims[:1] for ims in images] if modality == "fused" else images
         texts = [
             processor.apply_chat_template(
-                prompts.messages(r["expr"], len(ims), modality == "trgb"),
+                prompts.messages(r["expr"], len(ims), modality == "trgb", answer),
                 tokenize=False,
                 add_generation_prompt=True,
                 enable_thinking=False,
@@ -148,6 +149,7 @@ def main():
     p.add_argument("--batch-size", type=int, default=16)
     p.add_argument("--max-pixels", type=int, default=prompts.MAX_PIXELS, help="pixel cap for every image")
     p.add_argument("--tir-max-pixels", type=int, help="lower pixel cap for the TIR image only")
+    p.add_argument("--answer", choices=["json", "plain"], default="json", help="answer format the model was trained on")
     args = p.parse_args()
 
     recs = [r for ds in data.DATASETS for r in data.load(ds, args.split)]
@@ -176,14 +178,14 @@ def main():
     start = time.time()
     rows = predict(
         model, processor, recs, args.modality, args.batch_size, fusion=fusion, early_exit=early_exit,
-        tir_max_pixels=args.tir_max_pixels,
+        tir_max_pixels=args.tir_max_pixels, answer=args.answer,
     )
     # Zero-shot models sometimes reason in prose before the box; let only those run long.
     retry = [i for i, r in enumerate(rows) if r["pred"] is None]
     if retry:
         again = predict(
             model, processor, [recs[i] for i in retry], args.modality, args.batch_size, 1024, fusion, early_exit,
-            args.tir_max_pixels,
+            args.tir_max_pixels, args.answer,
         )
         for i, r in zip(retry, again):
             rows[i] = r
@@ -202,6 +204,7 @@ def main():
         "split": args.split,
         "max_pixels": args.max_pixels,
         "tir_max_pixels": args.tir_max_pixels,
+        "answer": args.answer,
         "samples_per_s": round(len(rows) / elapsed, 2),
         "vis_tokens": round(sum(r["vis_tokens"] for r in rows) / len(rows), 1),
         "batch_size": args.batch_size,

@@ -20,6 +20,7 @@ def main():
     p.add_argument("--modality", choices=["rgb", "tir", "rgbt"], default="rgbt")
     p.add_argument("--max-batch-size", type=int, default=16)
     p.add_argument("--latency-per-dataset", type=int, default=50, help="val samples per sub-dataset timed one at a time")
+    p.add_argument("--answer", choices=["json", "plain"], default="json")
     p.add_argument("--out", required=True)
     args = p.parse_args()
 
@@ -36,7 +37,7 @@ def main():
     def request(r):
         images = load_images(r, args.modality)
         text = processor.apply_chat_template(
-            prompts.messages(r["expr"], len(images)), tokenize=False, add_generation_prompt=True, enable_thinking=False
+            prompts.messages(r["expr"], len(images), answer=args.answer), tokenize=False, add_generation_prompt=True, enable_thinking=False
         )
         return {"prompt": text, "multi_modal_data": {"image": images}}, images[0].size
 
