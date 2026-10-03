@@ -1,10 +1,12 @@
 import argparse
+import json
 import os
 import shutil
 
 import torch
 from huggingface_hub import hf_hub_download
 from peft import PeftModel
+from safetensors import safe_open
 from transformers import AutoModelForImageTextToText, FineGrainedFP8Config
 
 from thermoground import REVISIONS
@@ -43,6 +45,22 @@ def main():
         fp8 = os.path.join(args.out, "fp8")
         model.save_pretrained(fp8)
         load_processor(args.model, "left").save_pretrained(fp8)
+        if args.model in REVISIONS:
+            # As for bf16, ship the original config, plus the quantization block with every unquantized linear
+            # layer named in full, the form of Qwen's FP8 releases that TensorRT-LLM reads.
+            with open(os.path.join(fp8, "config.json")) as f:
+                quant = json.load(f)["quantization_config"]
+            with safe_open(os.path.join(fp8, "model.safetensors"), "pt") as f:
+                quantized = {n[: -len(".weight_scale_inv")] for n in f.keys() if n.endswith(".weight_scale_inv")}
+                kept = {
+                    n[: -len(".weight")] for n in f.keys() if n.endswith(".weight") and len(f.get_slice(n).get_shape()) >= 2
+                }
+            quant["modules_to_not_convert"] = sorted(kept - quantized)
+            with open(hf_hub_download(args.model, "config.json", revision=REVISIONS[args.model])) as f:
+                config = json.load(f)
+            config["quantization_config"] = quant
+            with open(os.path.join(fp8, "config.json"), "w") as f:
+                json.dump(config, f, indent=2)
 
 
 if __name__ == "__main__":
