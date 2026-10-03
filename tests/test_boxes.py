@@ -91,3 +91,19 @@ def test_rgbrgb_control_shows_the_rgb_image_twice():
     # same prompt as S2: only the pixels of image 2 differ
     assert messages(rec["expr"], 2) == messages(rec["expr"], 2, tir_first=False)
     assert "image 2 is a thermal infrared image" in messages(rec["expr"], 2)[0]["content"][-1]["text"]
+
+
+def test_thermal_budget_draws_every_budget():
+    import random
+
+    from thermoground import data
+    from thermoground.train import TIR_BUDGETS, budget_images
+
+    rec = data.load("mfad", "val")[0]
+    random.seed(0)
+    seen = set()
+    for _ in range(40):
+        ims = budget_images(rec)
+        seen.add(0 if len(ims) == 1 else ims[1].size[0] * ims[1].size[1])
+    assert len(seen) == len(TIR_BUDGETS)
+    assert 0 in seen and 1280 * 960 in seen  # none, and the full image as in S2

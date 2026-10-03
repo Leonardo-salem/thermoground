@@ -29,10 +29,21 @@ LLM_LINEARS = (
 )
 
 
+# Thermal pixel budgets for --modality rgbt_budget: 0 drops the thermal image (RGB-only prompt), None is the full S2
+# input (the processor's own 1 MP cap).
+TIR_BUDGETS = (0, 65_536, 250_000, None)
+
+
+def budget_images(rec):
+    """S2 input with a thermal budget drawn per sample (DataLoader workers seed `random` from torch)."""
+    cap = random.choice(TIR_BUDGETS)
+    return load_images(rec, "rgb") if cap == 0 else load_images(rec, "rgbt", cap)
+
+
 def collate(batch, processor, modality, tir_max_pixels=None):
     texts, images, tirs, answers = [], [], [], []
     for r in batch:
-        ims = load_images(r, modality, tir_max_pixels)
+        ims = budget_images(r) if modality == "rgbt_budget" else load_images(r, modality, tir_max_pixels)
         if modality == "fused":
             ims, tir = ims[:1], ims[1]
             tirs.append(tir)
@@ -125,7 +136,9 @@ def log(out, entry):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--model", default="Qwen/Qwen3.5-4B")
-    p.add_argument("--modality", choices=["rgb", "tir", "rgbt", "rgbrgb", "trgb", "fused"], default="rgb")
+    p.add_argument(
+        "--modality", choices=["rgb", "tir", "rgbt", "rgbrgb", "trgb", "fused", "rgbt_budget"], default="rgb"
+    )
     p.add_argument("--early-exit", type=int, help="drop the TIR image tokens after this LLM layer")
     p.add_argument("--tir-max-pixels", type=int, help="lower pixel cap for the TIR image, in training and eval")
     p.add_argument("--max-pixels", type=int, default=prompts.MAX_PIXELS, help="pixel cap for every image")
@@ -206,6 +219,7 @@ def main():
     stop = min(args.max_steps or total, total)
     opt = torch.optim.AdamW(groups, lr=args.lr, weight_decay=0.0)
     sched = get_cosine_schedule_with_warmup(opt, math.ceil(args.warmup * total), total)
+    eval_modality = "rgbt" if args.modality == "rgbt_budget" else args.modality  # val at full thermal
     start = None
     if args.resume and os.path.isdir(os.path.join(args.out, "last")):
         last = os.path.join(args.out, "last")
@@ -237,7 +251,7 @@ def main():
         spacing = args.eval_every if step <= steps_per_epoch else args.eval_every_late
         if (step % spacing == 0 or step == stop) and step not in logged_val_steps(args.out):
             evaluate(
-                model, fusion, processor, val, args.modality, args.out, step, step / steps_per_epoch, early_exit,
+                model, fusion, processor, val, eval_modality, args.out, step, step / steps_per_epoch, early_exit,
                 args.tir_max_pixels,
             )
     torch.cuda.reset_peak_memory_stats()
@@ -293,7 +307,7 @@ def main():
             evaluate_now = step % spacing == 0 or step == stop
             if evaluate_now:
                 evaluate(
-                    model, fusion, processor, val, args.modality, args.out, step, epoch, early_exit, args.tir_max_pixels
+                    model, fusion, processor, val, eval_modality, args.out, step, epoch, early_exit, args.tir_max_pixels
                 )
             if save or evaluate_now:
                 t0 = time.time()  # keep checkpoint and eval time out of s_per_step
