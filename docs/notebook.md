@@ -343,3 +343,10 @@ decision: stopped at step 2400 (user's call): S2-level accuracy on val with a th
 config: runs/m1_rgbrgb.sh (S2 recipe and S2 prompt, image 2 = a copy of the RGB image; batch 1 x 16, 2 epochs, val every 400, --resume)
 result: smoke: loss 0.57 / 0.34 / 0.13, parse 100%, 9.2 s/step (S2 8.6-9.1), 24.7 GB peak.
 decision: the prompt stays word for word as in S2 (it still calls image 2 thermal), so the only difference from S2 is the pixels of image 2. If the control matches S2, S2's gain comes from the second copy and the extra tokens, not from thermal; if it matches S1 rgb, the gain is thermal.
+result (2026-10-03 00:58): val Acc@0.5 at step 400: 76.18 (FLIR 73.36 / M3FD 76.79 / MFAD 77.47, weak 73.90, Acc@0.7 63.88); S1 rgb 75.54 (paired +0.64, p=0.36), S2 78.15 (-1.97, p=0.006; FLIR -5.92, p=0.0003).
+decision: stopped at step 400 (agreed beforehand: stop there if the answer is clear). A second RGB copy with S2's token count and prompt adds nothing over RGB alone; S2's gain comes from the thermal content.
+
+## 2026-10-03 01:10  m1 control without training: S2 with the thermal image swapped for an RGB copy
+config: runs/m1_s2_thermal_swap.sh (final S2 model, val, image 2 = copy of the RGB image)
+result: Acc@0.5 80.31 vs 84.65 with thermal (paired -4.33, p=5e-13) and 81.94 for S1 rgb (-1.62, p=0.006). FLIR 75.49 vs 85.69 (-10.20); MFAD 82.96 vs 84.24; weak light 77.75 vs 82.71.
+decision: the trained S2 model relies on the thermal content: without it, it falls below the RGB-only model, most of all on FLIR. Together with the trained RGB+RGB control this answers "is it the extra tokens?" for the paper.
