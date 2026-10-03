@@ -350,3 +350,8 @@ decision: stopped at step 400 (agreed beforehand: stop there if the answer is cl
 config: runs/m1_s2_thermal_swap.sh (final S2 model, val, image 2 = copy of the RGB image)
 result: Acc@0.5 80.31 vs 84.65 with thermal (paired -4.33, p=5e-13) and 81.94 for S1 rgb (-1.62, p=0.006). FLIR 75.49 vs 85.69 (-10.20); MFAD 82.96 vs 84.24; weak light 77.75 vs 82.71.
 decision: the trained S2 model relies on the thermal content: without it, it falls below the RGB-only model, most of all on FLIR. Together with the trained RGB+RGB control this answers "is it the extra tokens?" for the paper.
+
+## 2026-10-03 01:25  m1 control: S2 at the benchmark's input scale
+config: runs/m1_s2_lowres_input.sh (S2 recipe with both images capped at 65,536 pixels: 224 x 256 for FLIR, 50-56 visual tokens per image, about 110 per sample; batch 4 x 4, effective 16; val at the same cap every 400 steps; --resume)
+result: smoke: loss 0.78 / 0.59 / 0.39, parse 100%, 1.6 s/step, 16 GB peak.
+decision: separates what the VLM brings from what resolution brings, against baselines trained at 224 x 224. Judged against S2 at 1 MP and the published numbers on val (RGBT-VGNet val 75.33 / 73.21 / 68.31).
