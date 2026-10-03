@@ -6,5 +6,5 @@ cd "$(dirname "$0")/.."
 mkdir -p runs/m1_qwen3vl_s2
 export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 .venv/bin/python -m thermoground.train --model Qwen/Qwen3-VL-4B-Instruct --modality rgbt --out runs/m1_qwen3vl_s2 \
-    --batch-size 1 --grad-accum 16 --no-grad-ckpt --eval-every 400 --eval-every-late 400 --resume \
+    --batch-size 1 --grad-accum 16 --no-grad-ckpt --eval-every 400 --eval-every-late 400 --max-steps 400 --resume \
     >> runs/m1_qwen3vl_s2/train.log 2>&1
