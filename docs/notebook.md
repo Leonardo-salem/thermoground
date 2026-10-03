@@ -364,3 +364,8 @@ result: smoke (seed 1): loss 0.55 / 0.30 / 0.10, parse 100%. Root disk was at 22
 decision: seed 1 runs the full schedule; its curve and final merged val are compared with seed 0 (84.65) to bound run-to-run variation of the main result.
 result (2026-10-03 09:15): val Acc@0.5 seed 1 vs seed 0 at steps 400 / 800 / 1200 / 1600: 76.97 / 79.87 / 82.43 / 83.86 vs 78.15 / 80.07 / 81.89 / 83.42 (paired p = 0.12 / 0.83 / 0.39 / 0.48). At 1600: FLIR 85.20 / M3FD 79.76 / MFAD 83.76, weak 82.49 (seed 0: 80.95); vs S1 rgb +4.48 (p=7e-11), weak +6.17 (p=1e-8).
 decision: stopped at step ~1800 (user's call): the two seeds agree within about one point at every eval, so the S2 result is not a lucky seed. Resumable from runs/m1_s2_seed1/last (step 1800); finish it if the paper reports mean and spread of the final numbers. Next: Qwen3-VL-4B, S1 rgb and S2.
+
+## 2026-10-03 09:25  m1: Qwen3-VL-4B, S1 rgb and S2
+config: runs/m1_qwen3vl_s1_rgb.sh (batch 2 x 8) and runs/m1_qwen3vl_s2.sh (batch 1 x 16); same recipe as on Qwen3.5-4B (LoRA r16 on every linear layer of the language model, lr 1e-4, 2 epochs), revision pinned
+result: smoke (S1 rgb): 33.0M trainable parameters (36 attention layers), loss 1.00 / 0.45 / 0.40, parse 100%, 5.1 s/step on the smoke mix.
+decision: a second architecture for the paper's claim that thermal helps a VLM through separate image tokens. Each run is judged at steps 400 and 800 and stopped when the S2-minus-S1 gap is clear. Also the model NVIDIA's Jetson runtime supports as a VLM.
