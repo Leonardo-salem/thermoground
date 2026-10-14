@@ -145,6 +145,8 @@ def main():
     p.add_argument("--early-exit", type=int, help="drop the TIR image tokens after this LLM layer")
     p.add_argument("--tir-max-pixels", type=int, help="lower pixel cap for the TIR image, in training and eval")
     p.add_argument("--max-pixels", type=int, default=prompts.MAX_PIXELS, help="pixel cap for every image")
+    p.add_argument("--datasets", nargs="+", choices=data.DATASETS, default=list(data.DATASETS),
+                   help="sub-datasets to train and validate on (the benchmark trains one model per sub-dataset)")
     p.add_argument("--answer", choices=["json", "plain"], default="json", help="plain: four numbers, 17 tokens")
     p.add_argument("--init-adapter", help="start the LLM LoRA from this adapter (S3 starts from S1 rgb)")
     p.add_argument("--out", required=True)
@@ -211,10 +213,10 @@ def main():
     trainable = sum(p.numel() for p in params)
     processor = load_processor(args.model, "left", args.max_pixels)
 
-    train = [r for ds in data.DATASETS for r in data.load(ds, "train")]
+    train = [r for ds in args.datasets for r in data.load(ds, "train")]
     if args.limit:
         train = random.Random(args.seed).sample(train, args.limit)
-    val = [r for ds in data.DATASETS for r in data.load(ds, "val")]
+    val = [r for ds in args.datasets for r in data.load(ds, "val")]
     if args.eval_limit:
         val = random.Random(0).sample(val, args.eval_limit)
     rng = random.Random(args.seed)

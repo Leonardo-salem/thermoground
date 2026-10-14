@@ -393,3 +393,8 @@ decision: the plain answer keeps S2's accuracy and cuts batch-1 latency by 32% (
 config: runs/m2_fp8_trtllm.sh (S2 final, exported with thermoground.export --fp8: block-scaled e4m3 weights, the original config plus a quantization block naming every unquantized layer in full, as in Qwen's FP8 releases; TensorRT-LLM 1.3.0rc29 on the L40)
 result: val Acc@0.5 84.35 vs 84.74 in bf16 under TensorRT-LLM (paired +22 / -30, p=0.33), weak light 82.60 vs 82.82; batch-1 median 451 ms vs 511 ms (first token 271 vs 283 ms, 6.9 vs 8.9 ms per answer token), 5.15 vs 4.56 samples/s.
 decision: FP8 runs on the L40 (Ada) and gives 12% lower latency and 13% more throughput at the same accuracy. With the plain answer and the 250k thermal cap the estimate is about 0.33 to 0.37 s per query. Per-sub-dataset S2 (8 to 10 GPU hours) skipped for now: the user has no GPU budget; the paper states the protocol difference as a limitation.
+
+## 2026-10-14 17:40  m1: per-sub-dataset S2 (the benchmark's protocol)
+config: runs/m1_s2_per_dataset.sh (train.py and eval.py take --datasets; S2 recipe per sub-dataset: 2 epochs over its train split = 450 / 875 / 2,000 steps for RefM3FD / RefFLIR / RefMFAD, val on its own val split every 400 steps; each final model reads its own test split once)
+result: smoke (RefM3FD, 64 samples): loss 0.55 / 0.36 / 0.19, parse 96.9%.
+decision: the strict comparison with RGBT-VGNet, which trains one model per sub-dataset; the union model stays the main result. GPU budget: about 10 hours of the user's 100.
