@@ -95,6 +95,10 @@ def tir_inputs(processor, images):
     return t["pixel_values"], t["image_grid_thw"]
 
 
+def end_ids(processor):
+    return processor.tokenizer.convert_tokens_to_ids(["<|im_end|>", "<|endoftext|>"])
+
+
 @torch.no_grad()
 def predict(
     model, processor, recs, modality, batch_size, max_new_tokens=128, fusion=None, early_exit=None, tir_max_pixels=None,
@@ -125,7 +129,12 @@ def predict(
             fusion.tir = tir_inputs(processor, [ims[1] for ims in images])
         if early_exit is not None:
             early_exit.drop = image_span(inputs["input_ids"], model.config, 0 if modality == "trgb" else 1)
-        out = model.generate(**inputs, max_new_tokens=max_new_tokens, do_sample=False)
+        # The config's only eos is <|endoftext|>; without <|im_end|> a model may run on into a new turn, which
+        # breaks the strict plain-answer parse (7.7% of val answers at step 400 of runs/m2_efficient).
+        out = model.generate(
+            **inputs, max_new_tokens=max_new_tokens, do_sample=False, eos_token_id=end_ids(processor),
+            pad_token_id=processor.tokenizer.pad_token_id,
+        )
         answers = processor.batch_decode(out[:, inputs["input_ids"].shape[1] :], skip_special_tokens=True)
         vis_tokens = (inputs["image_grid_thw"].prod(-1) // 4).view(len(batch), -1).sum(-1).tolist()
         for r, ims, text, n in zip(batch, images, answers, vis_tokens):
