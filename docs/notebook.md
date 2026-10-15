@@ -408,3 +408,8 @@ decision: under the benchmark's protocol S2 gets 87.60 / 87.71 / 83.95 overall (
 config: runs/m1_s2_seed1.sh now reads test once with the last adapter after training.
 result: resumed at 08:42 from step 1800 and stopped at step 1840 (state in runs/m1_s2_seed1/last is still step 1800).
 decision: not worth 5.9 GPU-hours now. Seed 1 matched seed 0 at every val eval (400 to 1600, within about 1 point, p >= 0.12), and the margin over the best published number (11.7 to 15.6 points) is far beyond seed noise. Re-running the script finishes it and reads test if a reviewer asks for it. The GPU goes to the combined efficient model next, then RL.
+
+## 2026-10-15 09:20  m2: combined efficient model
+config: runs/m2_efficient.sh (S2 recipe, TIR image capped at 250,000 pixels, plain-number answers, 2 epochs; val every 400 steps in epoch 1 and every 800 in epoch 2; one test read with the last adapter).
+result: smoke: loss 0.92 / 0.56 / 0.20, parse 100%, 6.7 s/step on the smoke mix.
+decision: runs before RL because its code is ready and the RL code is not, so the GPU does not wait. Judged at steps 400 / 800 against S2 (78.15 / 80.07), the 250k-thermal run (76.67 / 78.64) and the plain-answer pilot (79.13 / 80.46); stopped there if clearly behind. Estimate about 8 h with the test read.
