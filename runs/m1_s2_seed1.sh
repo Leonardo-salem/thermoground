@@ -8,3 +8,6 @@ export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 .venv/bin/python -m thermoground.train --modality rgbt --seed 1 --out runs/m1_s2_seed1 \
     --batch-size 1 --grad-accum 16 --no-grad-ckpt --eval-every 400 --eval-every-late 400 --resume \
     >> runs/m1_s2_seed1/train.log 2>&1
+last=$(ls -d runs/m1_s2_seed1/step-* | sort -t- -k2 -n | tail -1)
+[ -f runs/m1_s2_seed1/test/metrics.json ] || .venv/bin/python -m thermoground.eval --adapter $last --modality rgbt \
+    --split test --out runs/m1_s2_seed1/test > runs/m1_s2_seed1/test.log 2>&1
