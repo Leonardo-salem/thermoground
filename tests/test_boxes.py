@@ -142,3 +142,29 @@ def test_coordinate_tokens_round_trip(w, h):
 def test_coordinate_tokens_reject_other_ids():
     assert box_from_ids([BIN0, BIN0 + 5, 12, BIN0]) is None
     assert box_from_ids([BIN0, BIN0 + 5]) is None
+
+
+def test_soft_coordinate_loss_prefers_near_misses():
+    import torch
+
+    from thermoground.train import answer_loss
+
+    class Fake(torch.nn.Module):
+        def __init__(self, logits):
+            super().__init__()
+            self.logits = logits
+
+        def forward(self, logits_to_keep, **kwargs):
+            return type("Out", (), {"logits": self.logits})
+
+    vocab = BIN0 + N_BINS + 10
+    end = 5  # stands in for <|im_end|>, the last label of every answer
+
+    def loss_for(predicted):
+        logits = torch.full((1, 3, vocab), -20.0)
+        logits[0, 0, BIN0 + predicted] = 20.0
+        logits[0, 1, end] = 20.0
+        labels = torch.tensor([[-100, BIN0 + 500, end]])
+        return answer_loss(Fake(logits), {"labels": labels}, bin_sigma=2.0).item()
+
+    assert loss_for(500) < loss_for(502) < loss_for(520)

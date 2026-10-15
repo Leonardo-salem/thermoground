@@ -57,7 +57,8 @@ def main():
     val = [r for ds in data.DATASETS for r in data.load(ds, "val")]
     start = time.time()
     reqs = [request(r) for r in val]
-    outs = llm.generate([q for q, _ in reqs], greedy)
+    # In chunks: with --mm-device cuda every queued request holds its preprocessed images on the GPU.
+    outs = [o for i in range(0, len(reqs), 512) for o in llm.generate([q for q, _ in reqs[i : i + 512]], greedy)]
     elapsed = time.time() - start
     rows = []
     for r, (_, (w, h)), o in zip(val, reqs, outs):

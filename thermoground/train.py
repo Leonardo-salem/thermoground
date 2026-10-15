@@ -101,11 +101,23 @@ def init_coordinate_tokens(model, tokenizer):
     delta.copy_(torch.stack(rows).to(delta.dtype))
 
 
-def answer_loss(model, batch):
+def answer_loss(model, batch, bin_sigma=0.0):
     labels = batch.pop("labels")
     k = int((labels != -100).sum(1).max())
     logits = model(**batch, logits_to_keep=k + 1).logits[:, :-1].float()
-    return torch.nn.functional.cross_entropy(logits.flatten(0, 1), labels[:, -k:].flatten(), ignore_index=-100)
+    labels = labels[:, -k:]
+    if not bin_sigma:
+        return torch.nn.functional.cross_entropy(logits.flatten(0, 1), labels.flatten(), ignore_index=-100)
+    # Coordinate tokens: a Gaussian target over neighbouring values, so a near miss costs less than a far one.
+    logp = torch.log_softmax(logits, -1)
+    hard = -logp.gather(-1, labels.clamp(min=0)[..., None]).squeeze(-1)
+    value = (labels - prompts.BIN0).clamp(0, prompts.N_BINS - 1).float()
+    grid = torch.arange(prompts.N_BINS, device=logits.device, dtype=torch.float32)
+    target = torch.softmax(-((grid - value[..., None]) ** 2) / (2 * bin_sigma**2), -1)
+    soft = -(target * logp[..., prompts.BIN0 : prompts.BIN0 + prompts.N_BINS]).sum(-1)
+    is_bin = (labels >= prompts.BIN0) & (labels < prompts.BIN0 + prompts.N_BINS)
+    mask = labels != -100
+    return (torch.where(is_bin, soft, hard) * mask).sum() / mask.sum()
 
 
 def grouped_batches(recs, batch_size, rng):
@@ -178,6 +190,7 @@ def main():
                    help="sub-datasets to train and validate on (the benchmark trains one model per sub-dataset)")
     p.add_argument("--answer", choices=["json", "plain", "bins"], default="json",
                    help="plain: four numbers, 17 tokens; bins: one token per coordinate, 5 tokens")
+    p.add_argument("--bin-sigma", type=float, default=0.0, help="bins: Gaussian target width in coordinate steps; 0 = one-hot")
     p.add_argument("--init-adapter", help="start the LLM LoRA from this adapter (S3 starts from S1 rgb)")
     p.add_argument("--out", required=True)
     p.add_argument("--epochs", type=int, default=2)
@@ -323,7 +336,7 @@ def main():
                 early_exit.drop = image_span(batch["input_ids"], model.config, 0 if args.modality == "trgb" else 1)
             # LoRA weights stay fp32 for the optimizer; without this PEFT runs every adapter in fp32 (14% slower).
             with torch.autocast("cuda", dtype=torch.bfloat16), disable_input_dtype_casting(model), disable_input_dtype_casting(fusion, active=fusion is not None):
-                loss = answer_loss(model, batch) / args.grad_accum
+                loss = answer_loss(model, batch, args.bin_sigma) / args.grad_accum
             loss.backward()
             loss_sum += loss.item()
             micro += 1
