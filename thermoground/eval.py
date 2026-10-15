@@ -146,13 +146,14 @@ def main():
     p.add_argument("--out", required=True)
     p.add_argument("--split", choices=["val", "test"], default="val", help="test only for the final models, once (S4)")
     p.add_argument("--limit", type=int, default=0, help="random subset, for smoke tests")
+    p.add_argument("--datasets", nargs="+", choices=data.DATASETS, default=list(data.DATASETS))
     p.add_argument("--batch-size", type=int, default=16)
     p.add_argument("--max-pixels", type=int, default=prompts.MAX_PIXELS, help="pixel cap for every image")
     p.add_argument("--tir-max-pixels", type=int, help="lower pixel cap for the TIR image only")
     p.add_argument("--answer", choices=["json", "plain"], default="json", help="answer format the model was trained on")
     args = p.parse_args()
 
-    recs = [r for ds in data.DATASETS for r in data.load(ds, args.split)]
+    recs = [r for ds in args.datasets for r in data.load(ds, args.split)]
     if args.limit:
         recs = random.Random(0).sample(recs, args.limit)
     model = AutoModelForImageTextToText.from_pretrained(
