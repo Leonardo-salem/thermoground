@@ -15,15 +15,17 @@ light; testB: weak or very weak light; testC: objects under 1% of the image.
 | RGBT-VGNet (benchmark paper, trained, 224 px) | 72.43 / 89.64 / 69.22 / 52.53 | 74.89 / 94.16 / 80.75 / 55.52 | 67.58 / 91.29 / 64.80 / 51.18 |
 | GLM-4.6V (zero-shot, RGB+TIR, full resolution) | 76.76 / 93.64 / 70.25 / 58.68 | 75.03 / 93.02 / 77.06 / 57.36 | 64.99 / 84.30 / 62.22 / 51.73 |
 | **S2: RGB + TIR as two images** | **88.50 / 96.54 / 86.88 / 79.13** | **87.79 / 98.21 / 89.03 / 77.92** | **83.22 / 94.68 / 81.32 / 75.04** |
+| S2, one model per sub-dataset (the paper's protocol) | 87.60 / 95.94 / 87.03 / 77.89 | 87.71 / 97.73 / 88.39 / 78.19 | 83.95 / 94.30 / 82.30 / 76.34 |
 | S2, FP8 weights | 87.64 / 95.94 / 86.25 / 77.79 | 87.39 / 98.13 / 88.39 / 77.27 | 83.22 / 94.55 / 81.53 / 75.12 |
 | S2, thermal tokens dropped after layer 24 | 87.64 / 96.18 / 85.16 / 77.69 | 87.39 / 98.21 / 88.12 / 77.27 | 82.92 / 94.55 / 80.83 / 74.61 |
 | S1: RGB only | 83.65 / 95.34 / 74.84 / 70.87 | 84.19 / 97.32 / 81.99 / 71.70 | 82.40 / 93.66 / 80.59 / 74.10 |
 | S1: TIR only | 83.70 / 94.03 / 81.88 / 72.21 | 79.66 / 94.24 / 86.56 / 64.61 | 72.48 / 89.73 / 70.43 / 60.14 |
 | S3: gated thermal residual | 83.94 / 95.70 / 76.09 / 70.76 | 84.27 / 97.40 / 82.18 / 72.08 | 82.40 / 93.92 / 80.26 / 74.17 |
 
-Acc@0.7 overall, S2: 74.24 / 80.06 / 75.97 (RGBT-VGNet 53.85 / 62.18 / 55.16). Every answer parsed. Paired McNemar
+Acc@0.7 overall, S2: 74.24 / 80.06 / 75.97 (per sub-dataset 73.34 / 80.40 / 76.67; RGBT-VGNet 53.85 / 62.18 / 55.16). Every answer parsed. Paired McNemar
 tests on test: S2 vs S1 RGB +2.70 overall, +4.11 on testB, +4.09 on testC (all p < 1e-17); FP8 vs bf16 -0.33
-(p = 0.03); the layer-24 drop vs S2 -0.45 (p = 0.001); S3 vs S1 RGB +0.09 (p = 0.67).
+(p = 0.03); the layer-24 drop vs S2 -0.45 (p = 0.001); S3 vs S1 RGB +0.09 (p = 0.67); one model per sub-dataset vs
+the union model -0.90 / -0.08 / +0.73 (p = 0.09 / 0.89 / 0.04).
 
 Cost on one NVIDIA L40 (bf16 unless noted, HF transformers `generate`):
 
@@ -58,7 +60,9 @@ third fewer tokens and stays 1.7 points above RGB alone.
 What the comparison does and does not control for:
 - The trained baselines in the benchmark paper use 224 x 224 input; this work uses native resolution, capped at
   1,000,000 pixels per image. The zero-shot MLLM rows in the paper also use full resolution.
-- The paper trains one model per sub-dataset; this work trains one model on the union of the three train splits.
+- The paper trains one model per sub-dataset; the main row trains one model on the union of the three train splits.
+  Trained per sub-dataset with the same recipe, S2 stays within a point of the union model and above every
+  published number.
 - Splits, IoU threshold and subsets follow the benchmark. The test split was read once per model, after all choices
   were made on val. One training seed so far.
 
