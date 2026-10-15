@@ -3,7 +3,7 @@ import random
 import pytest
 
 from thermoground.eval import iou
-from thermoground.prompts import MAX_EXPR_CHARS, from_model, messages, parse_box, to_model
+from thermoground.prompts import BIN0, MAX_EXPR_CHARS, N_BINS, answer_ids, box_from_ids, from_model, messages, parse_box, to_model
 
 # FLIR, M3FD, MFAD native sizes, plus an odd M3FD size
 SIZES = [(640, 512), (1024, 768), (1280, 960), (780, 420)]
@@ -124,3 +124,21 @@ def test_plain_answer_round_trip():
 @pytest.mark.parametrize("text", ["1 2 3", "1 2 3 4 5", "x1 y1 x2 y2", "box: 1 2"])
 def test_plain_parser_needs_exactly_four_numbers(text):
     assert parse_box(text) is None
+
+
+@pytest.mark.parametrize("w,h", SIZES)
+def test_coordinate_tokens_round_trip(w, h):
+    rng = random.Random(1)
+    for _ in range(100):
+        x1, y1 = rng.uniform(0, w - 2), rng.uniform(0, h - 2)
+        box = [x1, y1, rng.uniform(x1 + 1, w), rng.uniform(y1 + 1, h)]
+        ids = answer_ids(box, w, h)
+        assert all(BIN0 <= i < BIN0 + N_BINS for i in ids)
+        back = from_model(box_from_ids(ids + [0]), w, h)
+        # same 0..1000 grid as the text formats: each coordinate within half a grid step
+        assert all(abs(a - b) <= 0.5 * s / 1000 + 1e-9 for a, b, s in zip(back, box, (w, h, w, h)))
+
+
+def test_coordinate_tokens_reject_other_ids():
+    assert box_from_ids([BIN0, BIN0 + 5, 12, BIN0]) is None
+    assert box_from_ids([BIN0, BIN0 + 5]) is None

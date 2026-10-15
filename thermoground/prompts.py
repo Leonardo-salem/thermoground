@@ -25,11 +25,16 @@ TRGB = (
 # The JSON answer is 28 tokens (digits are single tokens); four plain numbers are 17.
 PLAIN = "Reply with only the four box coordinates x1 y1 x2 y2."
 
+# --answer bins: one token per coordinate, as OpenVLA does for actions. Values 0..1000 map to the last 1,001
+# ordinary vocabulary ids (rare CJK words; the special tokens start at 248044); their embedding rows are trained.
+BIN0 = 247043
+N_BINS = 1001
+
 
 def messages(expr, n_images, tir_first=False, answer="json"):
     template = RGB if n_images == 1 else TRGB if tir_first else RGBT
     text = template.format(expr=expr[:MAX_EXPR_CHARS])
-    if answer == "plain":
+    if answer in ("plain", "bins"):
         text = text.replace("Reply with only the bounding box as JSON.", PLAIN)
     return [{"role": "user", "content": [{"type": "image"}] * n_images + [{"type": "text", "text": text}]}]
 
@@ -39,6 +44,18 @@ def messages(expr, n_images, tir_first=False, answer="json"):
 def answer_text(box, w, h, answer="json"):
     b = to_model(box, w, h)
     return " ".join(map(str, b)) if answer == "plain" else json.dumps({"bbox_2d": b})
+
+
+def answer_ids(box, w, h):
+    return [BIN0 + min(max(v, 0), N_BINS - 1) for v in to_model(box, w, h)]
+
+
+def box_from_ids(ids):
+    """The box from the first four generated ids if they are all coordinate tokens, else None."""
+    ids = list(ids[:4])
+    if len(ids) < 4 or not all(BIN0 <= i < BIN0 + N_BINS for i in ids):
+        return None
+    return [float(i - BIN0) for i in ids]
 
 
 def to_model(box, w, h):

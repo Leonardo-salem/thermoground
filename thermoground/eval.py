@@ -132,14 +132,17 @@ def predict(
         # The config's only eos is <|endoftext|>; without <|im_end|> a model may run on into a new turn, which
         # breaks the strict plain-answer parse (7.7% of val answers at step 400 of runs/m2_efficient).
         out = model.generate(
-            **inputs, max_new_tokens=max_new_tokens, do_sample=False, eos_token_id=end_ids(processor),
-            pad_token_id=processor.tokenizer.pad_token_id,
+            **inputs, max_new_tokens=4 if answer == "bins" else max_new_tokens, do_sample=False,
+            eos_token_id=end_ids(processor), pad_token_id=processor.tokenizer.pad_token_id,
         )
-        answers = processor.batch_decode(out[:, inputs["input_ids"].shape[1] :], skip_special_tokens=True)
+        new = out[:, inputs["input_ids"].shape[1] :]
+        answers = processor.batch_decode(new, skip_special_tokens=True)
         vis_tokens = (inputs["image_grid_thw"].prod(-1) // 4).view(len(batch), -1).sum(-1).tolist()
-        for r, ims, text, n in zip(batch, images, answers, vis_tokens):
+        for r, ims, text, ids, n in zip(batch, images, answers, new.tolist(), vis_tokens):
             w, h = ims[0].size
-            box = prompts.parse_box(text)
+            box = prompts.box_from_ids(ids) if answer == "bins" else prompts.parse_box(text)
+            if answer == "bins":
+                text = " ".join(str(i - prompts.BIN0) for i in ids)
             pred = prompts.from_model(box, w, h) if box else None
             rows.append({**r, "raw": text, "pred": pred, "iou": iou(pred, r["box"]) if pred else 0.0, "vis_tokens": n})
     return rows
@@ -159,7 +162,7 @@ def main():
     p.add_argument("--batch-size", type=int, default=16)
     p.add_argument("--max-pixels", type=int, default=prompts.MAX_PIXELS, help="pixel cap for every image")
     p.add_argument("--tir-max-pixels", type=int, help="lower pixel cap for the TIR image only")
-    p.add_argument("--answer", choices=["json", "plain"], default="json", help="answer format the model was trained on")
+    p.add_argument("--answer", choices=["json", "plain", "bins"], default="json", help="answer format the model was trained on")
     args = p.parse_args()
 
     recs = [r for ds in args.datasets for r in data.load(ds, args.split)]

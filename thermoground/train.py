@@ -12,6 +12,8 @@ os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
 import torch
 from peft import LoraConfig, PeftModel, get_peft_model, set_peft_model_state_dict
 from peft.helpers import disable_input_dtype_casting
+from peft.tuners.trainable_tokens.layer import TrainableTokensLayer
+from peft.tuners.tuners_utils import BaseTunerLayer
 from safetensors.torch import load_file
 from torch.utils.data import DataLoader
 from transformers import AutoModelForImageTextToText, get_cosine_schedule_with_warmup, set_seed
@@ -48,28 +50,55 @@ def collate(batch, processor, modality, tir_max_pixels=None, answer_format="json
             ims, tir = ims[:1], ims[1]
             tirs.append(tir)
         w, h = ims[0].size
-        answer = prompts.answer_text(r["box"], w, h, answer_format) + "<|im_end|>"
         prompt = processor.apply_chat_template(
             prompts.messages(r["expr"], len(ims), modality == "trgb", answer_format),
             tokenize=False,
             add_generation_prompt=True,
             enable_thinking=False,
         )
-        texts.append(prompt + answer)
+        if answer_format == "bins":
+            texts.append(prompt)
+            answers.append(prompts.answer_ids(r["box"], w, h) + [processor.tokenizer.convert_tokens_to_ids("<|im_end|>")])
+        else:
+            answer = prompts.answer_text(r["box"], w, h, answer_format) + "<|im_end|>"
+            texts.append(prompt + answer)
+            answers.append(processor.tokenizer(answer, add_special_tokens=False)["input_ids"])
         images += ims
-        answers.append(answer)
     inputs = processor(text=texts, images=images, padding=True, return_tensors="pt")
     if tirs:
         inputs["tir_pixel_values"], inputs["tir_grid_thw"] = tir_inputs(processor, tirs)
+    if answer_format == "bins":
+        # Coordinate ids could merge with their neighbours if written as text, so they are appended as ids; all
+        # answers have the same length, so left padding still ends every row with its answer.
+        ids = torch.tensor(answers)
+        inputs["input_ids"] = torch.cat([inputs["input_ids"], ids], 1)
+        inputs["attention_mask"] = torch.cat([inputs["attention_mask"], torch.ones_like(ids)], 1)
+        inputs["mm_token_type_ids"] = torch.cat([inputs["mm_token_type_ids"], torch.zeros_like(ids)], 1)
     # Left padding puts every answer at the end of its row, so logits are only needed for the last
     # few positions (see answer_loss); loss only on the answer tokens.
     labels = torch.full_like(inputs["input_ids"], -100)
-    for i, answer in enumerate(answers):
-        ids = processor.tokenizer(answer, add_special_tokens=False)["input_ids"]
+    for i, ids in enumerate(answers):
         assert inputs["input_ids"][i, -len(ids) :].tolist() == ids, "answer tokens differ inside the prompt"
         labels[i, -len(ids) :] = torch.tensor(ids)
     inputs["labels"] = labels
     return inputs
+
+
+@torch.no_grad()
+def init_coordinate_tokens(model, tokenizer):
+    """Start each coordinate token from its digits (0.6 hundreds + 0.3 tens + 0.1 units), so that nearby values start
+    close; the rows are tied to the output layer, so this also seeds the logits. From random CJK rows the smoke test
+    parsed 78%."""
+    layer = next(m for m in model.modules() if isinstance(m, TrainableTokensLayer) and m.tied_adapter is None)
+    emb = layer.base_layer.weight
+    digit = [tokenizer.convert_tokens_to_ids(str(d)) for d in range(10)]
+    rows = []
+    for v in range(prompts.N_BINS):
+        h, t, u = (int(c) for c in f"{min(v, 999):03d}")
+        row = 0.6 * emb[digit[h]].float() + 0.3 * emb[digit[t]].float() + 0.1 * emb[digit[u]].float()
+        rows.append(row * emb[digit[h]].float().norm() / row.norm())
+    delta = layer.trainable_tokens_delta["default"]
+    delta.copy_(torch.stack(rows).to(delta.dtype))
 
 
 def answer_loss(model, batch):
@@ -147,7 +176,8 @@ def main():
     p.add_argument("--max-pixels", type=int, default=prompts.MAX_PIXELS, help="pixel cap for every image")
     p.add_argument("--datasets", nargs="+", choices=data.DATASETS, default=list(data.DATASETS),
                    help="sub-datasets to train and validate on (the benchmark trains one model per sub-dataset)")
-    p.add_argument("--answer", choices=["json", "plain"], default="json", help="plain: four numbers, 17 tokens")
+    p.add_argument("--answer", choices=["json", "plain", "bins"], default="json",
+                   help="plain: four numbers, 17 tokens; bins: one token per coordinate, 5 tokens")
     p.add_argument("--init-adapter", help="start the LLM LoRA from this adapter (S3 starts from S1 rgb)")
     p.add_argument("--out", required=True)
     p.add_argument("--epochs", type=int, default=2)
@@ -189,10 +219,21 @@ def main():
     if args.init_adapter:
         model = PeftModel.from_pretrained(model, args.init_adapter, is_trainable=True)
     else:
+        # bins: the coordinate tokens' embedding rows are trained too (tied with the output layer)
+        tokens = {"embed_tokens": list(range(prompts.BIN0, prompts.BIN0 + prompts.N_BINS))} if args.answer == "bins" else None
         model = get_peft_model(
             model,
-            LoraConfig(r=args.lora_r, lora_alpha=args.lora_alpha, lora_dropout=args.lora_dropout, target_modules=LLM_LINEARS),
+            LoraConfig(
+                r=args.lora_r, lora_alpha=args.lora_alpha, lora_dropout=args.lora_dropout, target_modules=LLM_LINEARS,
+                trainable_token_indices=tokens,
+            ),
         )
+        # peft 0.21's disable_input_dtype_casting expects this flag on every tuner layer; TrainableTokensLayer lacks it
+        for m in model.modules():
+            if isinstance(m, BaseTunerLayer) and not hasattr(m, "cast_input_dtype_enabled"):
+                m.cast_input_dtype_enabled = True
+        if tokens:
+            init_coordinate_tokens(model, load_processor(args.model, "left").tokenizer)
     fusion = None
     if args.modality == "fused":
         fusion = Fusion(
