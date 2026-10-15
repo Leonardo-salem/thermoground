@@ -404,12 +404,12 @@ notes: RefMFAD runs at 9.6 s/step (largest images) and its val eval takes 11 min
 result (2026-10-15 03:07): RefMFAD, 2,000 steps at 9.6 s, 6 h 45 min with five val evals (11 min each) and the test read. Val Acc@0.5 at steps 400 / 800 / 1200 / 1600 / 2000: 78.26 / 82.40 / 82.88 / 84.32 / 84.95 (weak light 77.70 / 81.04 / 81.17 / 82.78 / 83.71; union S2 final 84.32 / 82.51). Test 83.95 / 94.30 / 82.30 / 76.34, Acc@0.7 76.67. Union S2 83.22 / 94.68 / 81.32 / 75.04, paired p = 0.04 / 0.69 / 0.05 / 0.02 (126 vs 95). RGBT-VGNet 67.58 / 91.29 / 64.80 / 51.18.
 decision: under the benchmark's protocol S2 gets 87.60 / 87.71 / 83.95 overall (union 88.50 / 87.79 / 83.22): -0.90 / -0.08 / +0.73, each under the 1-point noise level, with opposite signs on RefFLIR and RefMFAD. Neither protocol is better; the union model stays the main row (one model, cheaper to ship) and the per-sub-dataset row goes next to it. Margin over RGBT-VGNet trained the same way: +15.2 / +12.8 / +16.4 overall, +17.8 / +7.6 / +17.5 on testB. Total GPU time for the item: 9.6 h (17:31 to 03:07 UTC).
 
-## 2026-10-15 09:05  m1: second S2 seed stays at step 1800
+## 2026-10-15 08:48  m1: second S2 seed stays at step 1800
 config: runs/m1_s2_seed1.sh now reads test once with the last adapter after training.
 result: resumed at 08:42 from step 1800 and stopped at step 1840 (state in runs/m1_s2_seed1/last is still step 1800).
 decision: not worth 5.9 GPU-hours now. Seed 1 matched seed 0 at every val eval (400 to 1600, within about 1 point, p >= 0.12), and the margin over the best published number (11.7 to 15.6 points) is far beyond seed noise. Re-running the script finishes it and reads test if a reviewer asks for it. The GPU goes to the combined efficient model next, then RL.
 
-## 2026-10-15 09:20  m2: combined efficient model
+## 2026-10-15 08:53  m2: combined efficient model
 config: runs/m2_efficient.sh (S2 recipe, TIR image capped at 250,000 pixels, plain-number answers, 2 epochs; val every 400 steps in epoch 1 and every 800 in epoch 2; one test read with the last adapter).
 result: smoke: loss 0.92 / 0.56 / 0.20, parse 100%, 6.7 s/step on the smoke mix.
 decision: runs before RL because its code is ready and the RL code is not, so the GPU does not wait. Judged at steps 400 / 800 against S2 (78.15 / 80.07), the 250k-thermal run (76.67 / 78.64) and the plain-answer pilot (79.13 / 80.46); stopped there if clearly behind. Estimate about 8 h with the test read.
