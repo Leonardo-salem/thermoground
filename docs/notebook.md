@@ -424,7 +424,7 @@ result (2026-10-15 10:56): step 800 as logged by the running process (old eval c
 result (2026-10-15 11:07): runs/m2_efficient_latency.sh: step-800 adapter exported to FP8, TensorRT-LLM (stops at <|im_end|> itself): val Acc@0.5 80.02 (FLIR 79.77 / M3FD 80.36 / MFAD 80.10, weak 77.64, Acc@0.7 68.26, parse 100%). Batch-1 latency median 296 ms (first token 188 ms, 16 tokens at 7.1 ms), 4.75 samples/s batched. S2 under the same engine: 451 ms FP8 / 511 ms bf16, first token 271 / 283 ms.
 decision: the three speed changes add up as estimated: -34% against S2 in FP8 and -42% against S2 in bf16, at S2's accuracy for the same step. The run stays at step 800; finishing it and reading test (about 6.5 h) only matters if the fast model needs its own test row. GPU goes to the RL pilot.
 
-## 2026-10-15 11:25  m2: RL fine-tuning with an IoU reward, pilot
+## 2026-10-15 11:13  m2: RL fine-tuning with an IoU reward, pilot
 config: runs/m2_rl_iou.sh (thermoground/rl.py: from the final S2 adapter, same LoRA; per step 2 prompts x 8 answers sampled at temperature 1; reward = IoU with the true box, 0 if unparsed; advantage = reward minus the group mean over the group std; one on-policy update per batch, so no ratio, clipping or KL; lr 1e-5 after 10 warmup steps, AdamW, clip 1.0; dropout off; 300 steps = 600 prompts; val at 150 and 300).
 result: smoke (64 prompts, 10 steps): 13 to 16 s/step, peak 22.6 GB, mean reward 0.65 / 0.95 at steps 5 / 10, no flat groups, answers 27 tokens, val (64) Acc@0.5 84.38, parse 100%.
 decision: judged against S2's val at its last step with the same unmerged eval (84.65, Acc@0.7 74.90). Keep going only if Acc@0.7 or Acc@0.5 rises beyond noise by step 300; otherwise stop, RL does not pay on a converged SFT model here.
