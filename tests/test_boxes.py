@@ -3,7 +3,7 @@ import random
 import pytest
 
 from thermoground.eval import iou
-from thermoground.prompts import MAX_EXPR_CHARS, from_model, messages, parse_box, to_model
+from thermoground.prompts import BIN0, MAX_EXPR_CHARS, N_BINS, answer_ids, box_from_ids, from_model, messages, parse_box, to_model
 
 # FLIR, M3FD, MFAD native sizes, plus an odd M3FD size
 SIZES = [(640, 512), (1024, 768), (1280, 960), (780, 420)]
@@ -124,3 +124,47 @@ def test_plain_answer_round_trip():
 @pytest.mark.parametrize("text", ["1 2 3", "1 2 3 4 5", "x1 y1 x2 y2", "box: 1 2"])
 def test_plain_parser_needs_exactly_four_numbers(text):
     assert parse_box(text) is None
+
+
+@pytest.mark.parametrize("w,h", SIZES)
+def test_coordinate_tokens_round_trip(w, h):
+    rng = random.Random(1)
+    for _ in range(100):
+        x1, y1 = rng.uniform(0, w - 2), rng.uniform(0, h - 2)
+        box = [x1, y1, rng.uniform(x1 + 1, w), rng.uniform(y1 + 1, h)]
+        ids = answer_ids(box, w, h)
+        assert all(BIN0 <= i < BIN0 + N_BINS for i in ids)
+        back = from_model(box_from_ids(ids + [0]), w, h)
+        # same 0..1000 grid as the text formats: each coordinate within half a grid step
+        assert all(abs(a - b) <= 0.5 * s / 1000 + 1e-9 for a, b, s in zip(back, box, (w, h, w, h)))
+
+
+def test_coordinate_tokens_reject_other_ids():
+    assert box_from_ids([BIN0, BIN0 + 5, 12, BIN0]) is None
+    assert box_from_ids([BIN0, BIN0 + 5]) is None
+
+
+def test_soft_coordinate_loss_prefers_near_misses():
+    import torch
+
+    from thermoground.train import answer_loss
+
+    class Fake(torch.nn.Module):
+        def __init__(self, logits):
+            super().__init__()
+            self.logits = logits
+
+        def forward(self, logits_to_keep, **kwargs):
+            return type("Out", (), {"logits": self.logits})
+
+    vocab = BIN0 + N_BINS + 10
+    end = 5  # stands in for <|im_end|>, the last label of every answer
+
+    def loss_for(predicted):
+        logits = torch.full((1, 3, vocab), -20.0)
+        logits[0, 0, BIN0 + predicted] = 20.0
+        logits[0, 1, end] = 20.0
+        labels = torch.tensor([[-100, BIN0 + 500, end]])
+        return answer_loss(Fake(logits), {"labels": labels}, bin_sigma=2.0).item()
+
+    assert loss_for(500) < loss_for(502) < loss_for(520)
