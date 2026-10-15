@@ -21,6 +21,7 @@ def main():
     p.add_argument("--max-batch-size", type=int, default=16)
     p.add_argument("--latency-per-dataset", type=int, default=50, help="val samples per sub-dataset timed one at a time")
     p.add_argument("--answer", choices=["json", "plain"], default="json")
+    p.add_argument("--tir-max-pixels", type=int, help="lower pixel cap for the TIR image only")
     p.add_argument("--out", required=True)
     args = p.parse_args()
 
@@ -35,7 +36,7 @@ def main():
     first = SamplingParams(max_tokens=1, temperature=0.0)
 
     def request(r):
-        images = load_images(r, args.modality)
+        images = load_images(r, args.modality, args.tir_max_pixels)
         text = processor.apply_chat_template(
             prompts.messages(r["expr"], len(images), answer=args.answer), tokenize=False, add_generation_prompt=True, enable_thinking=False
         )
@@ -74,6 +75,8 @@ def main():
     result = {
         "model": args.model,
         "modality": args.modality,
+        "tir_max_pixels": args.tir_max_pixels,
+        "answer": args.answer,
         "engine": "tensorrt_llm pytorch backend, cuda graphs",
         "samples_per_s": round(len(rows) / elapsed, 2),
         "latency_ms": {
