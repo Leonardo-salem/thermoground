@@ -12,4 +12,4 @@ run() {
 mkdir -p runs/m2_speed
 [ -f runs/m2_speed/base/metrics.json ] || run base
 [ -f runs/m2_speed/gpu_pre/metrics.json ] || run gpu_pre --mm-device cuda
-[ -f runs/m2_speed/gpu_pre_reuse/metrics.json ] || run gpu_pre_reuse --mm-device cuda --reuse
+[ -f runs/m2_speed/gpu_pre_reuse/metrics.json ] || run gpu_pre_reuse --mm-device cuda --snapshot-at 576 1024 1248

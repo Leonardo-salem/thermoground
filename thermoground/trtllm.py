@@ -23,8 +23,10 @@ def main():
     p.add_argument("--answer", choices=["json", "plain", "bins"], default="json")
     p.add_argument("--tir-max-pixels", type=int, help="lower pixel cap for the TIR image only")
     p.add_argument("--mm-device", help="run the image processor on this device (cuda) instead of the CPU")
-    p.add_argument("--reuse", action="store_true",
-                   help="reuse the image prefix across queries on one frame (Gated DeltaNet state snapshots every 32 tokens)")
+    # Snapshots every few tokens would force the prompt through in that many chunks (1.4 s per query); one at the
+    # block-aligned end of the image part per image size is enough (576 / 1,024 / 1,248 for FLIR / M3FD / MFAD here).
+    p.add_argument("--snapshot-at", type=int, nargs="+",
+                   help="reuse the image part of the prompt across questions on one frame, snapshotting the Gated DeltaNet state at these offsets")
     p.add_argument("--out", required=True)
     args = p.parse_args()
 
@@ -34,9 +36,9 @@ def main():
         cuda_graph_config=CudaGraphConfig(max_batch_size=args.max_batch_size, enable_padding=True),
         kv_cache_config=KvCacheConfig(
             free_gpu_memory_fraction=0.4,
-            enable_block_reuse=args.reuse,
-            use_kv_cache_manager_v2=True if args.reuse else "auto",
-            mamba_state_config=MambaStateConfig(periodic_snapshot_interval=32 if args.reuse else 0),
+            enable_block_reuse=bool(args.snapshot_at),
+            use_kv_cache_manager_v2=True if args.snapshot_at else "auto",
+            mamba_state_config=MambaStateConfig(additional_snapshot_offsets_from_start=args.snapshot_at or []),
         ),
     )
     processor = load_processor(args.model, "left")  # chat template only; the engine runs its own copy on the images
@@ -82,7 +84,7 @@ def main():
             lat.append({"dataset": r["dataset"], "first": t_first, "total": t_full, "per_token": (t_full - t_first) / max(n - 1, 1), "tokens": n})
 
     # Two different questions on one frame, timed as whole requests: train images, so nothing is cached from the
-    # accuracy pass above. With --reuse the second question reads the image part from the cache.
+    # accuracy pass above. With --snapshot-at the second question reads the image part from the cache.
     by_image = {}
     for r in (r for ds in data.DATASETS for r in data.load(ds, "train")):
         by_image.setdefault(r["rgb"], []).append(r)
@@ -106,7 +108,7 @@ def main():
         "modality": args.modality,
         "tir_max_pixels": args.tir_max_pixels,
         "mm_device": args.mm_device,
-        "reuse": args.reuse,
+        "snapshot_at": args.snapshot_at,
         "answer": args.answer,
         "engine": "tensorrt_llm pytorch backend, cuda graphs",
         "samples_per_s": round(len(rows) / elapsed, 2),
