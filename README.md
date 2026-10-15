@@ -16,6 +16,7 @@ light; testB: weak or very weak light; testC: objects under 1% of the image.
 | GLM-4.6V (zero-shot, RGB+TIR, full resolution) | 76.76 / 93.64 / 70.25 / 58.68 | 75.03 / 93.02 / 77.06 / 57.36 | 64.99 / 84.30 / 62.22 / 51.73 |
 | **S2: RGB + TIR as two images** | **88.50 / 96.54 / 86.88 / 79.13** | **87.79 / 98.21 / 89.03 / 77.92** | **83.22 / 94.68 / 81.32 / 75.04** |
 | S2, one model per sub-dataset (the paper's protocol) | 87.60 / 95.94 / 87.03 / 77.89 | 87.71 / 97.73 / 88.39 / 78.19 | 83.95 / 94.30 / 82.30 / 76.34 |
+| Fast model: S2 with thermal at 250k pixels, plain-number answers | 86.60 / 96.42 / 83.44 / 75.41 | 86.39 / 98.21 / 85.92 / 75.38 | 82.96 / 94.30 / 81.24 / 74.65 |
 | S2, FP8 weights | 87.64 / 95.94 / 86.25 / 77.79 | 87.39 / 98.13 / 88.39 / 77.27 | 83.22 / 94.55 / 81.53 / 75.12 |
 | S2, thermal tokens dropped after layer 24 | 87.64 / 96.18 / 85.16 / 77.69 | 87.39 / 98.21 / 88.12 / 77.27 | 82.92 / 94.55 / 80.83 / 74.61 |
 | S1: RGB only | 83.65 / 95.34 / 74.84 / 70.87 | 84.19 / 97.32 / 81.99 / 71.70 | 82.40 / 93.66 / 80.59 / 74.10 |
@@ -25,7 +26,8 @@ light; testB: weak or very weak light; testC: objects under 1% of the image.
 Acc@0.7 overall, S2: 74.24 / 80.06 / 75.97 (per sub-dataset 73.34 / 80.40 / 76.67; RGBT-VGNet 53.85 / 62.18 / 55.16). Every answer parsed. Paired McNemar
 tests on test: S2 vs S1 RGB +2.70 overall, +4.11 on testB, +4.09 on testC (all p < 1e-17); FP8 vs bf16 -0.33
 (p = 0.03); the layer-24 drop vs S2 -0.45 (p = 0.001); S3 vs S1 RGB +0.09 (p = 0.67); one model per sub-dataset vs
-the union model -0.90 / -0.08 / +0.73 (p = 0.09 / 0.89 / 0.04).
+the union model -0.90 / -0.08 / +0.73 (p = 0.09 / 0.89 / 0.04); the fast model vs S2 -1.90 / -1.40 / -0.26
+(p = 0.001 / <0.001 / 0.50), mostly at night and on small objects.
 
 Cost on one NVIDIA L40 (bf16 unless noted, HF transformers `generate`):
 
@@ -36,6 +38,7 @@ Cost on one NVIDIA L40 (bf16 unless noted, HF transformers `generate`):
 | S2, FP8 weights | 1,501 | 2.54 | 2.37 s | 12.5 GB |
 | S3 | 750 | 3.60 | not measured | 13.4 GB |
 | S2, TensorRT-LLM (bf16, CUDA graphs) | 1,516 | 4.56 | 0.51 s | |
+| Fast model, TensorRT-LLM (FP8, image preprocessing on the GPU) | 999 | 7.91 | 0.26 s | |
 
 With HF `generate` at batch 1, decoding the 29-token answer takes 85-90% of the time (43 ms per token); the vision
 encoder and prefill take 100 ms for S1 and 205 ms for S2. TensorRT-LLM brings decoding to 8.9 ms per token and S2 to
